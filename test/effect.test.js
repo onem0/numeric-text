@@ -129,6 +129,8 @@ test('the SwiftUI set is the roll as measured', () => {
   assert.equal(numericTextSwiftUI.align, 'edges')
   assert.equal(numericTextSwiftUI.leaveInPlace, true)
   assert.deepEqual(numericTextSwiftUI.stagger, { each: 120, max: 158, from: 'start' })
+  // As recorded down to 450 ms between values; faster ones are sped up to stay legible.
+  assert.deepEqual(numericTextSwiftUI.rapid, { calmGap: 450 })
 })
 
 test('the weight can be held and let go again', () => {
