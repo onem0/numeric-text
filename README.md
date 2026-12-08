@@ -34,7 +34,7 @@ price.show(1299)     // a number is written by Intl.NumberFormat
 
 It returns:
 
-- `show(content, { value?, animate? })`: shows a string or a number. `value` says which way the change rolls when the digits alone don't (a text like `"1.2k"`). `animate: false` swaps at once.
+- `show(content, { value?, animate?, swapWhenFast? })`: shows a string or a number. `value` says which way the change rolls when the digits alone don't (a text like `"1.2k"`). `animate: false` swaps at once. `swapWhenFast: false` rolls this change even when it comes fast: pass it for a count-up or any other value your code moves on frame by frame.
 - `configure(options)`: changes options from the next `show` on.
 - `text`: the text shown.
 - `quality`: the weight it rolls at right now (`"high"`, `"medium"` or `"low"`).
@@ -53,7 +53,7 @@ It returns:
 | `quality` | `"auto"` | How much of the roll is drawn: `"auto"`, `"high"`, `"medium"` or `"low"`. See [Slow devices](#slow-devices). |
 | `stagger` | `40` | The delay in ms from one changed place to the next. `false` for none, or `{ each, max, from }`: `max` (200) caps the whole stagger, `from` is where it starts: `"end"` (the last place, the default), `"start"`, `"center"`, `"edges"` or `"random"`. |
 | `rapid` | `true` | A place that changes again and again rolls shorter and only part of the way. `false` gives every change the whole roll. Or set it: `{ gap: 80, calmGap: 450, span: 4, duration: 220, leaveDuration: 110, amount: 0.5, maxLeaving: 2 }`. |
-| `swapWhenFast` | `true` | Values that come too fast to be read in a roll (a slider dragged, a button held, quick clicks) are shown at once, without one: a change that comes sooner after the last than its roll would take to become legible. The next change after a pause rolls again. A number sets that gap in ms instead; `false` rolls every change however fast, as SwiftUI does. |
+| `swapWhenFast` | `true` | Values that come too fast to be read in a roll (a slider dragged, a button held, quick clicks) are shown at once, without one: a change that comes sooner after the last than its roll would take to become legible. The next change after a pause rolls again. A number sets that gap in ms instead; `false` rolls every change however fast, as SwiftUI does. A count-up your code drives frame by frame passes `swapWhenFast: false` to `show`, so it keeps rolling. |
 | `roll` | `"changed"` | `"all"` rolls every glyph on every change. |
 | `align` | `"place"` | Which glyph of the new text takes the place of which of the old. `"place"` goes by place value: ones stay ones. `"start"` counts from the first character, `"end"` from the last. With these three, a glyph that is the same in its place holds still. `"edges"` keeps only what the two texts share at their start and at their end, and rolls everything between anew, glyph for glyph from the left. |
 | `leaveInPlace` | `false` | When the text gets wider or narrower: `true` lets a glyph that leaves stay where it stood while its successor comes in where it will stand. By default both slide there together. |

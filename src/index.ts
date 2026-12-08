@@ -325,6 +325,11 @@ export interface NumericTextShowOptions {
   value?: number
   /** `false` swaps the text at once. */
   animate?: boolean
+  /**
+   * `false` rolls this change even when it comes fast: for a count-up or any other value your
+   * code moves on frame by frame, where the roll is the point and no single value is to be read.
+   */
+  swapWhenFast?: boolean
 }
 
 export interface NumericText {
@@ -1310,7 +1315,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
   let shownValue: number | undefined
   let shownDecimal = '.'
   let previousText = ''
-  let next: { text: string, value?: number, decimal: string, reduced: boolean } | null = null
+  let next: { text: string, value?: number, decimal: string, reduced: boolean, roll: boolean } | null = null
   /** When the figure last changed, and how fast it is changing now (for places new to the change). */
   let lastChange = -Infinity
   let pace: Pace = 1
@@ -1603,6 +1608,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
         return
       }
       const parsed = read(next.text, next.decimal)
+      const roll = next.roll
       const regroup = regrouped(shown, parsed)
       shownDecimal = next.decimal
       dir = directionOf(shown, parsed, shownValue, next.value)
@@ -1618,7 +1624,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       pace = r ? paceOf(gap * r.span, r) : 1
       lastChange = now
       // Out of sight, or too soon after the last change to be read in a roll: shown at once.
-      if (!(visible || st.offscreen) || !root.isConnected || gap < swapGap(parsed)) {
+      if (!(visible || st.offscreen) || !root.isConnected || (!roll && gap < swapGap(parsed))) {
         mode = AT_ONCE
         return
       }
@@ -1936,7 +1942,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
   })
 
   return {
-    show(content, { value, animate } = {}) {
+    show(content, { value, animate, swapWhenFast } = {}) {
       const c = config()
       realign()
       const isNumber = typeof content === 'number'
@@ -1952,7 +1958,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
         shownValue = to
         return
       }
-      next = { text, value: to, decimal, reduced }
+      next = { text, value: to, decimal, reduced, roll: swapWhenFast === false }
       queue.add(job)
       wake()
     },
