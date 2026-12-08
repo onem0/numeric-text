@@ -13,12 +13,11 @@
 // Built for sliders: changes are applied at most once a frame, and every figure on the page
 // measures and writes in shared passes. A digit still rolling in leaves from wherever it is, and
 // glyphs already on their way out hurry when the next one follows, so fast drags never pile up
-// (and nothing pops away). The roll also keeps pace with the changes, so that every value can be
-// read: when values come faster than a roll takes to become legible, the whole roll (its stagger,
-// its springs, the glyphs leaving) is sped up until each value is legible at least half of the
-// time before the next one comes. A place that changes again soon after its last roll also
-// travels less, and the new glyph starts partly there. A change after a pause gets the whole roll
-// again. The slides and the width are additive: each change adds only its own shift on top of the
+// (and nothing pops away). Values that come too fast to be read in a roll (a slider dragged, a
+// button held, quick clicks) are shown at once, without one: a change that comes sooner after the
+// last than its roll would take to become legible ends whatever is still moving and puts the new
+// text there as it stands. The next change after a pause rolls again. A place that changes again
+// soon after its last roll, but not that soon, rolls shorter and travels less. The slides and the width are additive: each change adds only its own shift on top of the
 // ones still running, so a slider moving on never restarts a rearrangement that is under way.
 // (The width moves as a margin, which may be negative while the figure grows; a width may not.)
 //
@@ -49,26 +48,12 @@ const LEAVE_MS = 420
 const STAGGER = { each: 40, max: 200, from: 'end' as NumericTextStaggerFrom }
 /**
  * The quickest roll, for a place that changes again and again: shorter and only part of the way
- * (`amount`), so the new glyph comes in partly there already rather than going blank. `gap` and
- * `calmGap` are the gaps between changes that roll rapidly and that get the whole roll ("auto":
- * as long as a roll takes to become legible, twice over); while the whole figure changes `span`
- * times faster than a calm pace, every place rolls quickly. A rapidly changing place lets
- * `maxLeaving` glyphs leave at once.
+ * (`amount`), so the new glyph comes in partly there already and the place blurs in motion rather
+ * than going blank. `gap` and `calmGap` are the gaps between changes that roll rapidly and that
+ * get the whole roll; while the whole figure changes `span` times faster than a calm pace, every
+ * place rolls quickly. A rapidly changing place lets `maxLeaving` glyphs leave at once.
  */
-const RAPID: { gap: number, calmGap: number | 'auto', span: number, duration: number, leaveDuration: number, amount: number, maxLeaving: number } = {
-  gap: 80, calmGap: 'auto', span: 4, duration: 220, leaveDuration: 110, amount: 0.5, maxLeaving: 2,
-}
-/** How far a place travels is eased by its own pace between `gap` and this, when `calmGap` is "auto". */
-const PACE_CALM_MS = 450
-/**
- * Values that come fast stay legible at least this share of the time. A roll counts as legible
- * once it is this far through the longest of its parts that blur, fade or shrink the glyph (the
- * way only half as much: a glyph that is nearly there reads, even while it swings).
- */
-const LEGIBLE = 0.5
-const LEGIBLE_AT = 0.5
-/** A roll that would have to become legible in less than two frames is not seen as one: the glyph is swapped. */
-const SWAP_BELOW_MS = 34
+const RAPID = { gap: 80, calmGap: 450, span: 4, duration: 220, leaveDuration: 110, amount: 0.5, maxLeaving: 2 }
 /** How much faster glyphs already leaving go once another follows them; how many are kept at most. */
 const HURRY = 3
 const MAX_LEAVING = 4
@@ -78,6 +63,11 @@ const INTERVAL = 10
 /** At the lightest weight: every other frame at 60 Hz, and a place this rapid swaps without rolling. */
 const LOW_INTERVAL = 30
 const QUICK_PACE = 0.5
+/**
+ * A roll counts as legible once it is this far through the longest of its parts that blur, fade or
+ * shrink the glyph (the way only half as much: a glyph that is nearly there reads, even mid-swing).
+ */
+const LEGIBLE_AT = 0.5
 /** The curve where CSS `linear()` is missing. */
 const EASE_OUT = 'cubic-bezier(.2,.7,.2,1)'
 
@@ -238,14 +228,9 @@ export interface NumericTextResolvedEffect {
 export type NumericTextStaggerFrom = 'end' | 'start' | 'center' | 'edges' | 'random'
 
 export interface NumericTextRapidOptions {
-  /**
-   * Changes this close together (ms) roll at the quickest, and from `calmGap` apart get the whole
-   * roll. Below `calmGap` every roll is sped up so that each value is legible at least half of
-   * the time before the next one comes. "auto" (the default): twice as long as the roll takes
-   * to become legible.
-   */
+  /** Changes this close together (ms) roll at the quickest, and from this far apart get the whole roll. */
   gap?: number
-  calmGap?: number | 'auto'
+  calmGap?: number
   /** The whole figure changing this many times faster than `calmGap` quickens every place. */
   span?: number
   /** The quickest roll: how long coming and leaving take. */
@@ -296,6 +281,12 @@ export interface NumericTextOptions {
   stagger?: number | boolean | { each?: number, max?: number, from?: NumericTextStaggerFrom }
   /** How a place rolls that changes again and again; `false` gives every change the whole roll. */
   rapid?: boolean | NumericTextRapidOptions
+  /**
+   * Values that come too fast to be read in a roll are shown at once, without one: a change that
+   * comes sooner after the last than its roll would take to become legible. A number sets that gap
+   * in ms instead; `false` rolls every change however fast, as SwiftUI does. Default true.
+   */
+  swapWhenFast?: boolean | number
   /** "all" rolls every glyph on every change, not only the ones that changed. */
   roll?: 'changed' | 'all'
   /**
@@ -671,6 +662,8 @@ interface Settings {
   down: Effect
   stagger: { each: number, max: number, from: NumericTextStaggerFrom }
   rapid: Rapid | null
+  /** Changes sooner than this after the last are shown at once ("auto": as soon as their roll would be legible). */
+  swap: number | 'auto' | null
   all: boolean
   fromStart: boolean
   inPlace: boolean
@@ -689,8 +682,10 @@ interface Settings {
  * their end stays (and glides over if the text gets wider or narrower), everything between is
  * rolled anew; a glyph that leaves stays where it stood and its successor comes in where it will
  * stand; the changed glyphs start one after another from the left, 120 ms apart and at most
- * 158 ms in all; changes 450 ms apart or more get the whole roll (faster ones are sped up so they
- * stay legible); and the width jumps. Use it whole or spread it:
+ * 158 ms in all; every change gets the whole roll; and the width jumps. One thing differs on
+ * purpose: SwiftUI keeps rolling however fast values come, which blurs them past reading; here,
+ * as everywhere, values too fast to be read in a roll are shown at once (`swapWhenFast: false`
+ * rolls them anyway). Use it whole or spread it:
  * `createNumericText(el, { ...numericTextSwiftUI, locale: 'de' })`.
  */
 export const numericTextSwiftUI: NumericTextOptions = {
@@ -700,7 +695,7 @@ export const numericTextSwiftUI: NumericTextOptions = {
   stagger: { each: 120, max: 158, from: 'start' },
   slide: { duration: 560 },
   width: false,
-  rapid: { calmGap: 450 },
+  rapid: false,
   hurry: 1,
 }
 
@@ -732,6 +727,7 @@ function resolve(o: NumericTextOptions, reduced: boolean): Settings {
       ? { ...STAGGER, each: 0 }
       : typeof s === 'number' ? { ...STAGGER, each: s } : typeof s === 'object' ? withGiven(STAGGER, s) : STAGGER,
     rapid: o.rapid === false ? null : typeof o.rapid === 'object' ? withGiven(RAPID, o.rapid) : RAPID,
+    swap: o.swapWhenFast === false ? null : typeof o.swapWhenFast === 'number' ? o.swapWhenFast : 'auto',
     all: o.roll === 'all',
     fromStart: o.align === 'start' || o.align === 'edges',
     inPlace: !!o.leaveInPlace,
@@ -745,33 +741,16 @@ function resolve(o: NumericTextOptions, reduced: boolean): Settings {
   }
 }
 
-/** The pace for a change `gap` ms after the last one, eased so it shifts gently between the two. */
-function paceOf(gap: number, rapid: Rapid): Pace {
-  const calm = typeof rapid.calmGap === 'number' ? rapid.calmGap : PACE_CALM_MS
-  const t = Math.min(1, Math.max(0, (gap - rapid.gap) / Math.max(1, calm - rapid.gap)))
-  return t * t * (3 - 2 * t)
-}
-
 /** How long after it starts a roll of this effect becomes legible, before any stagger. */
 function legibleSpan(e: Effect): number {
   const c = e.coming
   return e.delay + LEGIBLE_AT * Math.max(e.duration, c.opacity?.duration ?? 0, c.blur?.duration ?? 0, c.scale?.duration ?? 0, (c.move?.duration ?? 0) / 2)
 }
 
-/**
- * How much of its time a roll gets when it comes `gap` ms after the last change and takes
- * `legibleIn` ms to become legible: 1 from the calm gap on; below half of it, just enough that the
- * value is legible at least `LEGIBLE` of the time before the next one; eased between the two.
- */
-function tempoOf(gap: number, rapid: Rapid, legibleIn: number): number {
-  if (!(legibleIn > 0)) return 1
-  const calm = typeof rapid.calmGap === 'number' ? rapid.calmGap : legibleIn / (1 - LEGIBLE)
-  if (!(gap < calm)) return 1
-  const legible = Math.min(1, ((1 - LEGIBLE) * gap) / legibleIn)
-  const low = calm / 2
-  if (gap <= low) return legible
-  const t = (gap - low) / (calm - low)
-  return legible + (1 - legible) * t * t * (3 - 2 * t)
+/** The pace for a change `gap` ms after the last one, eased so it shifts gently between the two. */
+function paceOf(gap: number, rapid: Rapid): Pace {
+  const t = Math.min(1, Math.max(0, (gap - rapid.gap) / Math.max(1, rapid.calmGap - rapid.gap)))
+  return t * t * (3 - 2 * t)
 }
 
 /**
@@ -1335,8 +1314,6 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
   /** When the figure last changed, and how fast it is changing now (for places new to the change). */
   let lastChange = -Infinity
   let pace: Pace = 1
-  /** How much of its time this change's roll gets: 1, or less when values come too fast to read. */
-  let tempo = 1
   let visible = true
   /** The line's width as last measured; NaN when that may no longer hold. */
   let lineWidth = NaN
@@ -1436,6 +1413,25 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
     settle(shown = read(shownText, shownDecimal))
   }
 
+  /**
+   * How soon after the last change this one is shown at once, without a roll: as long as its roll
+   * would take to become legible (the stagger of the places it changes, then the roll itself).
+   */
+  function swapGap(parsed: ParsedNumericText) {
+    if (st.swap === null) return 0
+    if (st.swap !== 'auto') return st.swap
+    let changed = 0
+    let kept = 0
+    for (const g of parsed.glyphs) {
+      const slot = byKey.get(g.key)
+      if (slot) kept++
+      if (!slot || slot.char !== g.char || st.all || anew?.has(g.key)) changed++
+    }
+    changed += Math.max(0, slots.length - kept)
+    const staggered = st.stagger.each > 0 && changed > 1 ? Math.min(st.stagger.each * (changed - 1), st.stagger.max) : 0
+    return staggered + legibleSpan(dir > 0 ? st.up : st.down)
+  }
+
   /** By place value, a different count of numbers ("Any" → "2:45–5:00") is another text altogether: every glyph rolls. */
   const regrouped = (from: ParsedNumericText, to: ParsedNumericText) => !config().align || config().align === 'place' ? from.numbers.length !== to.numbers.length : false
 
@@ -1529,9 +1525,8 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
     const r = st.rapid
     const from = far(e.enter, side, r ? mix(r.amount, 1, p) : 1, level, false)
     if (e.origin) slot.glyph.style.transformOrigin = e.origin
-    // A place that keeps changing rolls shorter, and values that come fast roll as fast as it takes
-    // to read them; every part of the roll alike.
-    const speed = Math.min(tempo, r && e.duration > 0 ? mix(Math.min(r.duration, e.duration), e.duration, p) / e.duration : 1)
+    // A place that keeps changing rolls shorter, every part of it alike.
+    const speed = r && e.duration > 0 ? mix(Math.min(r.duration, e.duration), e.duration, p) / e.duration : 1
     slot.from = from
     slot.rolling = roll(slot.glyph, from, REST, e.perspective, e.coming, { duration: e.duration, easing: e.curve }, speed, delay, 'backwards')
     for (const run of slot.rolling) track(run.anim)
@@ -1542,7 +1537,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
     const r = st.rapid
     const to = far(e.leave, side, r ? mix(r.amount, 1, p) : 1, level, true)
     if (e.origin) el.style.transformOrigin = e.origin
-    const speed = Math.min(tempo, r && e.leaveDuration > 0 ? mix(Math.min(r.leaveDuration, e.leaveDuration), e.leaveDuration, p) / e.leaveDuration : 1)
+    const speed = r && e.leaveDuration > 0 ? mix(Math.min(r.leaveDuration, e.leaveDuration), e.leaveDuration, p) / e.leaveDuration : 1
     const runs = roll(el, from, to, e.perspective, e.going, { duration: e.leaveDuration, easing: e.leaveCurve }, speed, delay, 'both')
     item.anims = runs.map(run => run.anim)
     // It goes when the last of them is over.
@@ -1555,7 +1550,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
 
   /** Lets a place glide to where it belongs now, from `dx` away. */
   function slide(slot: Slot, dx: number, timing: Timing) {
-    const anim = play(slot.el, [{ transform: `translateX(${dx}px)` }, { transform: 'none' }], { duration: timing.duration * tempo, easing: timing.easing, composite: 'add' })
+    const anim = play(slot.el, [{ transform: `translateX(${dx}px)` }, { transform: 'none' }], { duration: timing.duration, easing: timing.easing, composite: 'add' })
     slot.slides.push(anim)
     track(anim)
     const over = () => {
@@ -1570,7 +1565,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       for (const item of slot.leaving) {
         item.shift += dx
         offset(item)
-        item.against.push({ anim: track(play(item.el, [{ translate: `${-dx}px 0px` }, { translate: '0px 0px' }], { duration: timing.duration * tempo, easing: timing.easing, composite: 'add' })), by: -dx })
+        item.against.push({ anim: track(play(item.el, [{ translate: `${-dx}px 0px` }, { translate: '0px 0px' }], { duration: timing.duration, easing: timing.easing, composite: 'add' })), by: -dx })
       }
     }
   }
@@ -1621,9 +1616,9 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       const r = st.rapid
       const gap = now - lastChange
       pace = r ? paceOf(gap * r.span, r) : 1
-      tempo = 1
       lastChange = now
-      if (!(visible || st.offscreen) || !root.isConnected) {
+      // Out of sight, or too soon after the last change to be read in a roll: shown at once.
+      if (!(visible || st.offscreen) || !root.isConnected || gap < swapGap(parsed)) {
         mode = AT_ONCE
         return
       }
@@ -1662,14 +1657,6 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
         gone.push({ slot, was: slot.char, from: REST, place: slots.length - 1 - i, index: i })
       }
 
-      // Values that come faster than this one would take to become legible: the roll is sped up.
-      if (r && level > 0) {
-        const changed = new Set([...swaps.filter(s => !s.quick), ...added, ...gone].map(c => (st.fromStart ? -c.index : c.place))).size
-        const staggered = st.stagger.each > 0 && changed > 1 ? Math.min(st.stagger.each * (changed - 1), st.stagger.max) : 0
-        const legibleIn = staggered + legibleSpan(dir > 0 ? st.up : st.down)
-        tempo = tempoOf(gap, r, legibleIn)
-        if (tempo * legibleIn < SWAP_BELOW_MS) for (const s of swaps) s.quick = true
-      }
       // A place that changes while it is still gliding stops where the page lays it out, and its
       // old glyph is to stay where it is seen: that takes measuring, like places that come and go.
       const midSlide = st.inPlace && swaps.some(s => s.slot.slides.length > 0)
@@ -1714,11 +1701,6 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       for (const s of swaps) {
         const slot = s.slot
         if (s.quick) {
-          // Swapped as it stands: a roll still bringing the last glyph in ends, and what is still
-          // leaving the place clears out of the way.
-          for (const run of slot.rolling) run.anim.cancel()
-          slot.rolling = []
-          hurry(slot.leaving, Math.max(st.hurry, 1 / tempo))
           write(slot, s.char, s.kind)
           continue
         }
@@ -1726,8 +1708,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
         for (const run of slot.rolling) run.anim.cancel()
         slot.rolling = []
         if (st.inPlace && slot.slides.length) unslide(slot)
-        // What is still leaving is gone by the time the new value is to be legible.
-        hurry(slot.leaving, Math.max(st.hurry, 1 / tempo))
+        hurry(slot.leaving, st.hurry)
         old.className = 'nt-glyph nt-leaving'
         old.style.cssText = LEAVING_STYLE
         const fresh = glyphEl(s.char)
@@ -1740,13 +1721,12 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
         }
         if (!reads && !trusted) slot.width = NaN
         slot.leaving.push(s.old = { el: old, anims: [], shift: 0, against: [] })
-        // A lighter weight keeps fewer glyphs in the air: two, one where the place keeps changing, or
-        // one; and values that come fast leave only the last one over the new.
+        // A lighter weight keeps fewer glyphs in the air: two, one where the place keeps changing, or one.
         const most = Math.round(r ? mix(r.maxLeaving, st.maxLeaving, s.pace) : st.maxLeaving)
-        trim(slot.leaving, tempo < 0.5 ? 1 : level > 1 ? most : level && s.pace >= QUICK_PACE ? Math.min(most, 2) : 1)
+        trim(slot.leaving, level > 1 ? most : level && s.pace >= QUICK_PACE ? Math.min(most, 2) : 1)
       }
       if (mode === SWAPS) return
-      hurry(fading, Math.max(st.hurry, 1 / tempo))
+      hurry(fading, st.hurry)
       for (const g of gone) {
         // It stays where it was seen, slides included, now placed by left/top.
         unslide(g.slot)
@@ -1810,7 +1790,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       const dw = widthBefore - widthAfter
       lineWidth = mode === PLACES ? widthAfter : lineWidth - dw
       if (st.width && level > 0 && Math.abs(dw) > 0.1) {
-        track(play(root, [{ marginRight: `${dw}px` }, { marginRight: '0px' }], { duration: st.width.duration * tempo, easing: st.width.easing, composite: 'add' }))
+        track(play(root, [{ marginRight: `${dw}px` }, { marginRight: '0px' }], { duration: st.width.duration, easing: st.width.easing, composite: 'add' }))
       }
     },
     place() {
@@ -1855,7 +1835,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       if (level > 0 && st.stagger.each > 0 && swaps.length + added.length + gone.length > 1) {
         const places = [...new Set([...swaps.filter(s => !s.quick), ...added, ...gone].map(c => (fromStart ? -c.index : c.place)))].sort((a, b) => a - b)
         if (places.length > 1) {
-          step = Math.min(st.stagger.each, st.stagger.max / (places.length - 1)) * Math.min(pace, tempo)
+          step = Math.min(st.stagger.each, st.stagger.max / (places.length - 1)) * pace
           wait = waits(places, st.stagger.from)
         }
       }
@@ -1870,7 +1850,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
           drop(slot.leaving, old)
           continue
         }
-        const delay = delayOf(s) + e.delay * tempo
+        const delay = delayOf(s) + e.delay
         const side = sideOf(e)
         if (st.inPlace) {
           // Its place jumps to where the new glyph will stand; what is leaving it is put back
@@ -1888,7 +1868,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       }
       for (const a of added) {
         const e = effectFor('enter', a.slot, '', a.slot.char, a.index, a.place, pace)
-        if (e.duration > 0) enter(a.slot, e, sideOf(e), delayOf(a) + e.delay * tempo, pace)
+        if (e.duration > 0) enter(a.slot, e, sideOf(e), delayOf(a) + e.delay, pace)
       }
       for (const g of gone) {
         const item = g.item!
@@ -1900,7 +1880,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
         el.style.top = `${g.rect!.top - topBefore}px`
         const e = effectFor('leave', g.slot, g.was, '', g.index, g.place, pace)
         if (e.duration <= 0) drop(fading, item)
-        else leave(item, fading, g.slot.glyph, g.from, e, sideOf(e), delayOf(g) + e.delay * tempo, pace)
+        else leave(item, fading, g.slot.glyph, g.from, e, sideOf(e), delayOf(g) + e.delay, pace)
       }
       if (shifted) {
         for (const slot of slots) {

@@ -31,7 +31,7 @@ export const NumericText = defineComponent({
     quality: { type: String as PropType<NumericTextQuality | 'auto'>, default: undefined },
     /** The delay from one changed place to the next (ms), `false` for none, or `{ each, max, from }`. */
     stagger: { type: [Number, Boolean, Object] as PropType<NumericTextOptions['stagger']>, default: undefined },
-    /** Every other option of the engine (`rapid`, `roll`, `slide`, `width`, `interval`, …); the props above come on top. */
+    /** Every other option of the engine (`swapWhenFast`, `rapid`, `roll`, `slide`, `width`, `interval`, …); the props above come on top. */
     options: { type: Object as PropType<NumericTextOptions>, default: undefined },
     tag: { type: String, default: 'span' },
   },
