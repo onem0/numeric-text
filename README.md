@@ -56,6 +56,7 @@ It returns:
 | `roll` | `"changed"` | `"all"` rolls every glyph on every change. |
 | `align` | `"place"` | Which glyph of the new text takes the place of which of the old. `"place"` goes by place value: ones stay ones. `"start"` counts from the first character, `"end"` from the last. With these three, a glyph that is the same in its place holds still. `"edges"` keeps only what the two texts share at their start and at their end, and rolls everything between anew, glyph for glyph from the left. |
 | `leaveInPlace` | `false` | When the text gets wider or narrower: `true` lets a glyph that leaves stay where it stood while its successor comes in where it will stand. By default both slide there together. |
+| `interrupt` | `"leave"` | What a glyph still coming in does when the next change reaches its place. `"leave"`: it leaves from where it is, and the new one comes in from the far end. `"carry"`: it takes the new character where it is, softens again and keeps coming in, as SwiftUI's do, so a figure changing fast stays as present as SwiftUI's. |
 | `slide` | `true` | The other glyphs glide to their new places. `false` lets them jump, `{ duration, easing, bounce }` sets how. |
 | `width` | `true` | The figure's width follows, so what stands beside it glides along. `false` lets it jump, `{ duration, easing, bounce }` sets how. |
 | `hurry` | `3` | How much faster glyphs already leaving go once another follows them. |
@@ -195,6 +196,7 @@ What it sets, and what was measured:
 |---|---|
 | `align: 'edges'` | What the old and the new text share at their start and at their end stays. Everything between is rolled anew, glyph for glyph from the left, even a character that happens to be the same: in `68.898 → 30.369` the point rolls too, and in `29.824 → 3.387` so does the 8. In `3 → 40` the 3 gives way to the 4. |
 | `leaveInPlace: true` | A glyph that leaves stays where it stood and its successor comes in where it will stand. A glyph that stays holds still; only where the text gets wider or narrower does it glide to its new place (`slide: { duration: 560 }`): in `51 → 81.821` the 1 at the end glides to the right, sharp all the way. |
+| `interrupt: 'carry'` | When values come fast, a glyph still coming in takes the next character where it is and keeps coming, blurred again, so every place stays visible and soft, as in SwiftUI. Measured against SwiftUI in the iOS simulator with six-digit values 35 to 820 ms apart: the same amount of ink on screen (49 % of a figure at rest at 55 ms apart, 50 % here), the same share of it around the middle of the line. |
 | `stagger` | The changed glyphs start one after another from the left, 120 ms apart and at most 158 ms in all. |
 | `effect: 'swiftui'` | A glyph travels 0.44 em, shrinks to about half and blurs by 0.12 em. The way runs on a spring that swings about 10 % of a digit's height past its end and is back at rest after 470 ms; size and fade follow without bounce. |
 | `rapid: false`, `hurry: 1` | Every change gets the whole roll. |

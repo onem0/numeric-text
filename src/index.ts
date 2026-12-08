@@ -64,6 +64,8 @@ const INTERVAL = 10
 /** At the lightest weight: every other frame at 60 Hz, and a place this rapid swaps without rolling. */
 const LOW_INTERVAL = 30
 const QUICK_PACE = 0.5
+/** With `interrupt: 'carry'`, a glyph counts as still coming in while it is fainter than this. */
+const CARRY_BELOW = 0.9
 /** The curve where CSS `linear()` is missing. */
 const EASE_OUT = 'cubic-bezier(.2,.7,.2,1)'
 
@@ -277,6 +279,13 @@ export interface NumericTextOptions {
   stagger?: number | boolean | { each?: number, max?: number, from?: NumericTextStaggerFrom }
   /** How a place rolls that changes again and again; `false` gives every change the whole roll. */
   rapid?: boolean | NumericTextRapidOptions
+  /**
+   * What a glyph still coming in does when the next change reaches its place. "leave" (the
+   * default): it leaves from where it is, like any other, and the new one comes in from the far
+   * end. "carry": it takes the new character where it is, softens again and keeps coming in, as
+   * SwiftUI's do; when values come fast, the figure stays as present as SwiftUI's instead of fading.
+   */
+  interrupt?: 'leave' | 'carry'
   /** "all" rolls every glyph on every change, not only the ones that changed. */
   roll?: 'changed' | 'all'
   /**
@@ -653,6 +662,7 @@ interface Settings {
   stagger: { each: number, max: number, from: NumericTextStaggerFrom }
   rapid: Rapid | null
   all: boolean
+  carry: boolean
   fromStart: boolean
   inPlace: boolean
   slide: Timing | null
@@ -677,6 +687,7 @@ export const numericTextSwiftUI: NumericTextOptions = {
   effect: 'swiftui',
   align: 'edges',
   leaveInPlace: true,
+  interrupt: 'carry',
   stagger: { each: 120, max: 158, from: 'start' },
   slide: { duration: 560 },
   width: false,
@@ -713,6 +724,7 @@ function resolve(o: NumericTextOptions, reduced: boolean): Settings {
       : typeof s === 'number' ? { ...STAGGER, each: s } : typeof s === 'object' ? withGiven(STAGGER, s) : STAGGER,
     rapid: o.rapid === false ? null : typeof o.rapid === 'object' ? withGiven(RAPID, o.rapid) : RAPID,
     all: o.roll === 'all',
+    carry: o.interrupt === 'carry',
     fromStart: o.align === 'start' || o.align === 'edges',
     inPlace: !!o.leaveInPlace,
     slide: timing(o.slide),
@@ -868,7 +880,20 @@ function directionOf(from: ParsedNumericText, to: ParsedNumericText, fromValue?:
  * longest first), how far it was moved to stay where it stood, and the glides it makes against
  * its place's slides to stay there (each with how far off it starts).
  */
-interface Leaving { el: HTMLElement, anims: Animation[], shift: number, against: Array<{ anim: Animation, by: number }> }
+interface Leaving { el: HTMLElement, anims: Animation[], shift: number, against: Array<{ anim: Animation, by: number }>, from?: Look }
+
+/**
+ * Whether these animations are all still waiting out their delay, so what they move has not begun
+ * to change: a glyph waiting its turn in a stagger. Read from the animations' own clocks.
+ */
+function waiting(anims: Animation[]) {
+  if (!anims.length) return false
+  for (const a of anims) {
+    const t = a.effect?.getComputedTiming()
+    if (!t || t.localTime === null || t.localTime === undefined || Number(t.localTime) >= Number(t.delay ?? 0)) return false
+  }
+  return true
+}
 /** One animation of a glyph coming in, and the part of the roll it plays ('' for all the rest). */
 interface Run { anim: Animation, part: Part | '' }
 
@@ -1238,7 +1263,15 @@ const AT_ONCE = 1
 const SWAPS = 2
 const PLACES = 3
 
-interface Swap { slot: Slot, char: string, was: string, kind: NumericTextGlyphKind, from: Look, place: number, index: number, pace: Pace, quick: boolean, width: number, old?: Leaving }
+interface Swap {
+  slot: Slot, char: string, was: string, kind: NumericTextGlyphKind, from: Look, place: number, index: number, pace: Pace, quick: boolean, width: number, old?: Leaving
+  /** The glyph that was to come in has not begun to (it waits its turn in the stagger): it was never seen. */
+  unseen?: boolean
+  /** Then this is what still stands in the place, waiting to leave: it stays until the new glyph comes. */
+  standing?: Leaving
+  /** The glyph still coming in takes the new character where it is and keeps coming (`interrupt: 'carry'`). */
+  carry?: boolean
+}
 interface Added { slot: Slot, place: number, index: number }
 interface Gone { slot: Slot, was: string, rect?: DOMRect, from: Look, place: number, index: number, item?: Leaving }
 
@@ -1291,6 +1324,8 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
   let next: { text: string, value?: number, decimal: string, reduced: boolean } | null = null
   /** When the figure last changed, and how fast it is changing now (for places new to the change). */
   let lastChange = -Infinity
+  /** How long before this change the last one came. */
+  let lastGap = Infinity
   let pace: Pace = 1
   let visible = true
   /** The line's width as last measured; NaN when that may no longer hold. */
@@ -1480,9 +1515,18 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
     if (differs || moving) rest()
   }
 
-  function enter(slot: Slot, e: Effect, side: number, delay: number, p: Pace) {
+  /**
+   * Where a glyph carried on by the next change starts from (`interrupt: 'carry'`): its place, size
+   * and presence as they are, and as soft again as a glyph that just began to come in. Measured
+   * against SwiftUI in the iOS simulator, with values 35 to 180 ms apart.
+   */
+  function carried(look: Look, e: Effect, side: number): Look {
+    return { ...look, blur: Math.max(look.blur, far(e.enter, side, 1, level, false).blur) }
+  }
+
+  function enter(slot: Slot, e: Effect, side: number, delay: number, p: Pace, start?: Look) {
     const r = st.rapid
-    const from = far(e.enter, side, r ? mix(r.amount, 1, p) : 1, level, false)
+    const from = start ?? far(e.enter, side, r ? mix(r.amount, 1, p) : 1, level, false)
     if (e.origin) slot.glyph.style.transformOrigin = e.origin
     // A place that keeps changing rolls shorter, every part of it alike.
     const speed = r && e.duration > 0 ? mix(Math.min(r.duration, e.duration), e.duration, p) / e.duration : 1
@@ -1499,6 +1543,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
     const speed = r && e.leaveDuration > 0 ? mix(Math.min(r.leaveDuration, e.leaveDuration), e.leaveDuration, p) / e.leaveDuration : 1
     const runs = roll(el, from, to, e.perspective, e.going, { duration: e.leaveDuration, easing: e.leaveCurve }, speed, delay, 'both')
     item.anims = runs.map(run => run.anim)
+    item.from = from
     // It goes when the last of them is over.
     runs.forEach((run, i) => track(run.anim, i ? undefined : () => {
       const at = list.indexOf(item)
@@ -1573,7 +1618,8 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       // A fast run of changes (a dragged slider) quickens every place; a place that keeps changing
       // on its own quickens too, while one that has been still for a while gets the whole roll.
       const r = st.rapid
-      pace = r ? paceOf((now - lastChange) * r.span, r) : 1
+      lastGap = now - lastChange
+      pace = r ? paceOf(lastGap * r.span, r) : 1
       lastChange = now
       if (!(visible || st.offscreen) || !root.isConnected) {
         mode = AT_ONCE
@@ -1643,7 +1689,23 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
           s.width = s.slot.width
         }
       }
-      for (const s of swaps) if (!s.quick) s.from = lookNow(s.slot)
+      for (const s of swaps) {
+        if (s.quick) continue
+        // A place whose new glyph still waits its turn when the next change comes still shows what
+        // was there: that keeps standing until the newest glyph comes, so no place goes blank.
+        const slot = s.slot
+        if (waiting(slot.rolling.map(run => run.anim))) {
+          s.unseen = true
+          const last = slot.leaving[slot.leaving.length - 1]
+          if (last && waiting(last.anims)) {
+            s.standing = last
+            s.from = last.from ?? REST
+          }
+          continue
+        }
+        s.from = lookNow(slot)
+        if (st.carry && slot.rolling.length && s.from.opacity < CARRY_BELOW) s.carry = true
+      }
       for (const g of gone) g.from = lookNow(g.slot)
       if (st.quality === 'auto') touch(now + (dir > 0 ? st.up : st.down).duration + st.stagger.max)
     },
@@ -1665,9 +1727,25 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
         for (const run of slot.rolling) run.anim.cancel()
         slot.rolling = []
         if (st.inPlace && slot.slides.length) unslide(slot)
-        hurry(slot.leaving, st.hurry)
-        old.className = 'nt-glyph nt-leaving'
-        old.style.cssText = LEAVING_STYLE
+        if (s.unseen) {
+          // Never seen, so it goes at once; what stands in the place waits for the new glyph.
+          old.remove()
+          if (s.standing) {
+            for (const anim of s.standing.anims) anim.cancel()
+            s.standing.anims = []
+          }
+          s.old = s.standing
+        }
+        else if (s.carry) {
+          // Still coming in: the new character takes its place and look, and comes on from there.
+          old.remove()
+          s.old = undefined
+        }
+        else {
+          hurry(slot.leaving, st.hurry)
+          old.className = 'nt-glyph nt-leaving'
+          old.style.cssText = LEAVING_STYLE
+        }
         const fresh = glyphEl(s.char)
         slot.el.append(fresh)
         slot.glyph = fresh
@@ -1677,6 +1755,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
           slot.el.className = `nt-slot nt-${s.kind}`
         }
         if (!reads && !trusted) slot.width = NaN
+        if (s.unseen || s.carry) continue
         slot.leaving.push(s.old = { el: old, anims: [], shift: 0, against: [] })
         // A lighter weight keeps fewer glyphs in the air: two, one where the place keeps changing, or one.
         const most = Math.round(r ? mix(r.maxLeaving, st.maxLeaving, s.pace) : st.maxLeaving)
@@ -1792,7 +1871,9 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       if (level > 0 && st.stagger.each > 0 && swaps.length + added.length + gone.length > 1) {
         const places = [...new Set([...swaps.filter(s => !s.quick), ...added, ...gone].map(c => (fromStart ? -c.index : c.place)))].sort((a, b) => a - b)
         if (places.length > 1) {
-          step = Math.min(st.stagger.each, st.stagger.max / (places.length - 1)) * pace
+          // Values that come faster than the stagger spreads: it spreads over half the time between
+          // them, so every place has begun to change before the next value comes.
+          step = Math.min(st.stagger.each, st.stagger.max / (places.length - 1), lastGap / 2 / (places.length - 1)) * pace
           wait = waits(places, st.stagger.from)
         }
       }
@@ -1801,10 +1882,10 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       for (const s of swaps) {
         if (s.quick) continue
         const slot = s.slot
-        const old = s.old!
+        const old = s.old
         const e = effectFor('swap', slot, s.was, s.char, s.index, s.place, s.pace)
         if (e.duration <= 0) {
-          drop(slot.leaving, old)
+          if (old) drop(slot.leaving, old)
           continue
         }
         const delay = delayOf(s) + e.delay
@@ -1820,8 +1901,8 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
           }
           slot.dx = 0
         }
-        if (slot.leaving.includes(old)) leave(old, slot.leaving, old.el, s.from, e, side, delay, s.pace)
-        enter(slot, e, side, delay, s.pace)
+        if (old && slot.leaving.includes(old)) leave(old, slot.leaving, old.el, s.from, e, side, delay, s.pace)
+        enter(slot, e, side, delay, s.pace, s.carry ? carried(s.from, e, side) : undefined)
       }
       for (const a of added) {
         const e = effectFor('enter', a.slot, '', a.slot.char, a.index, a.place, pace)

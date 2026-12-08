@@ -128,6 +128,8 @@ test('the SwiftUI set is the roll as measured', () => {
   assert.equal(numericTextSwiftUI.effect, 'swiftui')
   assert.equal(numericTextSwiftUI.align, 'edges')
   assert.equal(numericTextSwiftUI.leaveInPlace, true)
+  // When values come fast, a glyph still coming in carries on with the next character, as SwiftUI's do.
+  assert.equal(numericTextSwiftUI.interrupt, 'carry')
   assert.deepEqual(numericTextSwiftUI.stagger, { each: 120, max: 158, from: 'start' })
 })
 
