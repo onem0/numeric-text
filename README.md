@@ -6,7 +6,7 @@ SwiftUI's `numericText` content transition, for the web. When a number changes, 
 
 - No dependencies, no stylesheet, about 10 kB minified and gzipped
 - Works on any element; a Vue 3 / Nuxt component is included
-- Made for sliders and live counters: changes land at most once a frame, and values that come too fast to be read in a roll are shown at once
+- Made for sliders and live counters: changes land at most once a frame, and a digit that keeps changing rolls shorter and softer instead of piling up
 - Made for slow devices too: it times its own frames and drops the blur, then more, when a device falls behind ([Slow devices](#slow-devices))
 - Every part of the roll can be set: presets, distances, turns, blur, timing, spring, per direction or per digit ([Effects](#effects))
 - One set of options makes it change exactly like SwiftUI's own, measured from a recording ([Like SwiftUI](#like-swiftui))
@@ -34,7 +34,7 @@ price.show(1299)     // a number is written by Intl.NumberFormat
 
 It returns:
 
-- `show(content, { value?, animate?, swapWhenFast? })`: shows a string or a number. `value` says which way the change rolls when the digits alone don't (a text like `"1.2k"`). `animate: false` swaps at once. `swapWhenFast: false` rolls this change even when it comes fast: pass it for a count-up or any other value your code moves on frame by frame.
+- `show(content, { value?, animate? })`: shows a string or a number. `value` says which way the change rolls when the digits alone don't (a text like `"1.2k"`). `animate: false` swaps at once.
 - `configure(options)`: changes options from the next `show` on.
 - `text`: the text shown.
 - `quality`: the weight it rolls at right now (`"high"`, `"medium"` or `"low"`).
@@ -53,7 +53,6 @@ It returns:
 | `quality` | `"auto"` | How much of the roll is drawn: `"auto"`, `"high"`, `"medium"` or `"low"`. See [Slow devices](#slow-devices). |
 | `stagger` | `40` | The delay in ms from one changed place to the next. `false` for none, or `{ each, max, from }`: `max` (200) caps the whole stagger, `from` is where it starts: `"end"` (the last place, the default), `"start"`, `"center"`, `"edges"` or `"random"`. |
 | `rapid` | `true` | A place that changes again and again rolls shorter and only part of the way. `false` gives every change the whole roll. Or set it: `{ gap: 80, calmGap: 450, span: 4, duration: 220, leaveDuration: 110, amount: 0.5, maxLeaving: 2 }`. |
-| `swapWhenFast` | `true` | Values that come too fast to be read in a roll (a slider dragged, a button held, quick clicks) are shown at once, without one: a change that comes sooner after the last than its roll would take to become legible. The next change after a pause rolls again. A number sets that gap in ms instead; `false` rolls every change however fast, as SwiftUI does. A count-up your code drives frame by frame passes `swapWhenFast: false` to `show`, so it keeps rolling. |
 | `roll` | `"changed"` | `"all"` rolls every glyph on every change. |
 | `align` | `"place"` | Which glyph of the new text takes the place of which of the old. `"place"` goes by place value: ones stay ones. `"start"` counts from the first character, `"end"` from the last. With these three, a glyph that is the same in its place holds still. `"edges"` keeps only what the two texts share at their start and at their end, and rolls everything between anew, glyph for glyph from the left. |
 | `leaveInPlace` | `false` | When the text gets wider or narrower: `true` lets a glyph that leaves stay where it stood while its successor comes in where it will stand. By default both slide there together. |
@@ -200,8 +199,6 @@ What it sets, and what was measured:
 | `effect: 'swiftui'` | A glyph travels 0.44 em, shrinks to about half and blurs by 0.12 em. The way runs on a spring that swings about 10 % of a digit's height past its end and is back at rest after 470 ms; size and fade follow without bounce. |
 | `rapid: false`, `hurry: 1` | Every change gets the whole roll. |
 | `width: false` | The width jumps: new glyphs are where they belong from their first frame. Set `width: true` again if text beside the figure should glide along. |
-
-One thing differs on purpose. SwiftUI keeps rolling however fast values come: in a test app with a new six-digit value every 250 ms, and faster, every digit stays blurred and overlapped. Here values that come too fast to be read in a roll are shown at once, in this set as everywhere (`swapWhenFast: false` rolls them anyway). Changes 450 ms apart or more, like those in the recording, roll as SwiftUI's do.
 
 Compared frame by frame with the recording, on digits 105 px tall: six glyphs start 31 ms apart in both, two glyphs 128 ms apart where SwiftUI's are 127 ms; a new digit overshoots by 11.1 px where SwiftUI's does by 10.4 px; and a leaving digit stayed within 1.2 px of SwiftUI's all the way.
 

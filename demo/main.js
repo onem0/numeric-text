@@ -23,9 +23,7 @@ let counting = 0
 function setCount(to, fromRun = 0) {
   if (fromRun !== counting) counting = 0
   count = Math.min(HERO_MAX, Math.max(0, Math.round(to)))
-  // The count-up is a roll of its own, frame by frame: it rolls however fast it goes. What a
-  // visitor goes through fast (a button held, quick clicks) is shown at once.
-  hero.show(count, fromRun ? { swapWhenFast: false } : undefined)
+  hero.show(count)
 }
 
 function countTo(target, ms) {

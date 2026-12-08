@@ -13,11 +13,12 @@
 // Built for sliders: changes are applied at most once a frame, and every figure on the page
 // measures and writes in shared passes. A digit still rolling in leaves from wherever it is, and
 // glyphs already on their way out hurry when the next one follows, so fast drags never pile up
-// (and nothing pops away). Values that come too fast to be read in a roll (a slider dragged, a
-// button held, quick clicks) are shown at once, without one: a change that comes sooner after the
-// last than its roll would take to become legible ends whatever is still moving and puts the new
-// text there as it stands. The next change after a pause rolls again. A place that changes again
-// soon after its last roll, but not that soon, rolls shorter and travels less. The slides and the width are additive: each change adds only its own shift on top of the
+// (and nothing pops away). The roll also keeps pace with the changes: a place that changes again
+// soon after its last roll rolls shorter and travels less, and the new glyph starts partly there.
+// Like SwiftUI's, the blur stays with the movement, so a place changing every frame (a slider
+// dragged fast) reads as a soft motion blur instead of vanishing, and turns sharp the moment it
+// rests; the places that hold still stay crisp, and a change after a pause gets the whole roll
+// again. The slides and the width are additive: each change adds only its own shift on top of the
 // ones still running, so a slider moving on never restarts a rearrangement that is under way.
 // (The width moves as a margin, which may be negative while the figure grows; a width may not.)
 //
@@ -63,11 +64,6 @@ const INTERVAL = 10
 /** At the lightest weight: every other frame at 60 Hz, and a place this rapid swaps without rolling. */
 const LOW_INTERVAL = 30
 const QUICK_PACE = 0.5
-/**
- * A roll counts as legible once it is this far through the longest of its parts that blur, fade or
- * shrink the glyph (the way only half as much: a glyph that is nearly there reads, even mid-swing).
- */
-const LEGIBLE_AT = 0.5
 /** The curve where CSS `linear()` is missing. */
 const EASE_OUT = 'cubic-bezier(.2,.7,.2,1)'
 
@@ -281,12 +277,6 @@ export interface NumericTextOptions {
   stagger?: number | boolean | { each?: number, max?: number, from?: NumericTextStaggerFrom }
   /** How a place rolls that changes again and again; `false` gives every change the whole roll. */
   rapid?: boolean | NumericTextRapidOptions
-  /**
-   * Values that come too fast to be read in a roll are shown at once, without one: a change that
-   * comes sooner after the last than its roll would take to become legible. A number sets that gap
-   * in ms instead; `false` rolls every change however fast, as SwiftUI does. Default true.
-   */
-  swapWhenFast?: boolean | number
   /** "all" rolls every glyph on every change, not only the ones that changed. */
   roll?: 'changed' | 'all'
   /**
@@ -325,11 +315,6 @@ export interface NumericTextShowOptions {
   value?: number
   /** `false` swaps the text at once. */
   animate?: boolean
-  /**
-   * `false` rolls this change even when it comes fast: for a count-up or any other value your
-   * code moves on frame by frame, where the roll is the point and no single value is to be read.
-   */
-  swapWhenFast?: boolean
 }
 
 export interface NumericText {
@@ -667,8 +652,6 @@ interface Settings {
   down: Effect
   stagger: { each: number, max: number, from: NumericTextStaggerFrom }
   rapid: Rapid | null
-  /** Changes sooner than this after the last are shown at once ("auto": as soon as their roll would be legible). */
-  swap: number | 'auto' | null
   all: boolean
   fromStart: boolean
   inPlace: boolean
@@ -687,11 +670,8 @@ interface Settings {
  * their end stays (and glides over if the text gets wider or narrower), everything between is
  * rolled anew; a glyph that leaves stays where it stood and its successor comes in where it will
  * stand; the changed glyphs start one after another from the left, 120 ms apart and at most
- * 158 ms in all; every change gets the whole roll; and the width jumps. One thing differs on
- * purpose: SwiftUI keeps rolling however fast values come, which blurs them past reading; here,
- * as everywhere, values too fast to be read in a roll are shown at once (`swapWhenFast: false`
- * rolls them anyway). Use it whole or spread it:
- * `createNumericText(el, { ...numericTextSwiftUI, locale: 'de' })`.
+ * 158 ms in all; every change gets the whole roll; and the width jumps. Use it whole or spread
+ * it: `createNumericText(el, { ...numericTextSwiftUI, locale: 'de' })`.
  */
 export const numericTextSwiftUI: NumericTextOptions = {
   effect: 'swiftui',
@@ -732,7 +712,6 @@ function resolve(o: NumericTextOptions, reduced: boolean): Settings {
       ? { ...STAGGER, each: 0 }
       : typeof s === 'number' ? { ...STAGGER, each: s } : typeof s === 'object' ? withGiven(STAGGER, s) : STAGGER,
     rapid: o.rapid === false ? null : typeof o.rapid === 'object' ? withGiven(RAPID, o.rapid) : RAPID,
-    swap: o.swapWhenFast === false ? null : typeof o.swapWhenFast === 'number' ? o.swapWhenFast : 'auto',
     all: o.roll === 'all',
     fromStart: o.align === 'start' || o.align === 'edges',
     inPlace: !!o.leaveInPlace,
@@ -744,12 +723,6 @@ function resolve(o: NumericTextOptions, reduced: boolean): Settings {
     quality: o.quality ?? 'auto',
     offscreen: !!o.animateOffscreen,
   }
-}
-
-/** How long after it starts a roll of this effect becomes legible, before any stagger. */
-function legibleSpan(e: Effect): number {
-  const c = e.coming
-  return e.delay + LEGIBLE_AT * Math.max(e.duration, c.opacity?.duration ?? 0, c.blur?.duration ?? 0, c.scale?.duration ?? 0, (c.move?.duration ?? 0) / 2)
 }
 
 /** The pace for a change `gap` ms after the last one, eased so it shifts gently between the two. */
@@ -1315,7 +1288,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
   let shownValue: number | undefined
   let shownDecimal = '.'
   let previousText = ''
-  let next: { text: string, value?: number, decimal: string, reduced: boolean, roll: boolean } | null = null
+  let next: { text: string, value?: number, decimal: string, reduced: boolean } | null = null
   /** When the figure last changed, and how fast it is changing now (for places new to the change). */
   let lastChange = -Infinity
   let pace: Pace = 1
@@ -1416,25 +1389,6 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
     slots = []
     for (const slot of was) for (const item of slot.leaving) item.el.remove()
     settle(shown = read(shownText, shownDecimal))
-  }
-
-  /**
-   * How soon after the last change this one is shown at once, without a roll: as long as its roll
-   * would take to become legible (the stagger of the places it changes, then the roll itself).
-   */
-  function swapGap(parsed: ParsedNumericText) {
-    if (st.swap === null) return 0
-    if (st.swap !== 'auto') return st.swap
-    let changed = 0
-    let kept = 0
-    for (const g of parsed.glyphs) {
-      const slot = byKey.get(g.key)
-      if (slot) kept++
-      if (!slot || slot.char !== g.char || st.all || anew?.has(g.key)) changed++
-    }
-    changed += Math.max(0, slots.length - kept)
-    const staggered = st.stagger.each > 0 && changed > 1 ? Math.min(st.stagger.each * (changed - 1), st.stagger.max) : 0
-    return staggered + legibleSpan(dir > 0 ? st.up : st.down)
   }
 
   /** By place value, a different count of numbers ("Any" → "2:45–5:00") is another text altogether: every glyph rolls. */
@@ -1608,7 +1562,6 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
         return
       }
       const parsed = read(next.text, next.decimal)
-      const roll = next.roll
       const regroup = regrouped(shown, parsed)
       shownDecimal = next.decimal
       dir = directionOf(shown, parsed, shownValue, next.value)
@@ -1620,11 +1573,9 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       // A fast run of changes (a dragged slider) quickens every place; a place that keeps changing
       // on its own quickens too, while one that has been still for a while gets the whole roll.
       const r = st.rapid
-      const gap = now - lastChange
-      pace = r ? paceOf(gap * r.span, r) : 1
+      pace = r ? paceOf((now - lastChange) * r.span, r) : 1
       lastChange = now
-      // Out of sight, or too soon after the last change to be read in a roll: shown at once.
-      if (!(visible || st.offscreen) || !root.isConnected || (!roll && gap < swapGap(parsed))) {
+      if (!(visible || st.offscreen) || !root.isConnected) {
         mode = AT_ONCE
         return
       }
@@ -1942,7 +1893,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
   })
 
   return {
-    show(content, { value, animate, swapWhenFast } = {}) {
+    show(content, { value, animate } = {}) {
       const c = config()
       realign()
       const isNumber = typeof content === 'number'
@@ -1958,7 +1909,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
         shownValue = to
         return
       }
-      next = { text, value: to, decimal, reduced, roll: swapWhenFast === false }
+      next = { text, value: to, decimal, reduced }
       queue.add(job)
       wake()
     },

@@ -1,6 +1,6 @@
 {
   "name": "numeric-text",
-  "version": "0.2.1",
+  "version": "0.2.0",
   "description": "SwiftUI's numericText content transition for the web: when a number changes, only the digits that changed roll.",
   "keywords": [
     "numeric-text",
