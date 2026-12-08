@@ -96,6 +96,94 @@
       <p class="row-figure locale"><span class="fig" id="locale-fig">1,234,567.89</span></p>
     </section>
 
+    <section class="tune" aria-labelledby="tune">
+      <div class="tune-words">
+        <h2 id="tune">Make it roll your way</h2>
+        <p>Every part of the roll can be set: how far a digit travels, how soft it gets, how long it takes, how it springs. Start from a preset and change what you like. <code>swiftui</code> is SwiftUI's own roll, measured from a recording of it.</p>
+
+        <div class="segments" id="presets" role="group" aria-label="Preset">
+          <button type="button" data-preset="default" aria-pressed="true">default</button>
+          <button type="button" data-preset="swiftui" aria-pressed="false">swiftui</button>
+          <button type="button" data-preset="slide" aria-pressed="false">slide</button>
+          <button type="button" data-preset="fade" aria-pressed="false">fade</button>
+          <button type="button" data-preset="blur" aria-pressed="false">blur</button>
+          <button type="button" data-preset="flip" aria-pressed="false">flip</button>
+          <button type="button" data-preset="swing" aria-pressed="false">swing</button>
+          <button type="button" data-preset="pop" aria-pressed="false">pop</button>
+          <button type="button" data-preset="slot" aria-pressed="false">slot</button>
+          <button type="button" data-preset="spin" aria-pressed="false">spin</button>
+        </div>
+
+        <p class="field" id="font-label">Font of every figure on this page</p>
+        <div class="segments fonts" id="fonts" role="group" aria-labelledby="font-label">
+          <button type="button" data-font="serif" aria-pressed="true">Newsreader</button>
+          <button type="button" data-font="sans" aria-pressed="false">Sans</button>
+          <button type="button" data-font="rounded" aria-pressed="false">Rounded</button>
+          <button type="button" data-font="mono" aria-pressed="false">DM Mono</button>
+        </div>
+
+        <div class="dials">
+          <div class="dial">
+            <label for="dial-duration">Duration</label>
+            <span class="value" id="out-duration" aria-hidden="true">600 ms</span>
+            <input class="slider" id="dial-duration" type="range" min="100" max="1500" step="20" value="600">
+          </div>
+          <div class="dial">
+            <label for="dial-y">Distance</label>
+            <span class="value" id="out-y" aria-hidden="true">0.60 em</span>
+            <input class="slider" id="dial-y" type="range" min="0" max="1.5" step="0.05" value="0.6">
+          </div>
+          <div class="dial">
+            <label for="dial-blur">Blur</label>
+            <span class="value" id="out-blur" aria-hidden="true">0.16 em</span>
+            <input class="slider" id="dial-blur" type="range" min="0" max="0.5" step="0.01" value="0.16">
+          </div>
+          <div class="dial">
+            <label for="dial-scale">Size</label>
+            <span class="value" id="out-scale" aria-hidden="true">0.80</span>
+            <input class="slider" id="dial-scale" type="range" min="0.2" max="1.6" step="0.05" value="0.8">
+          </div>
+          <div class="dial">
+            <label for="dial-bounce">Bounce</label>
+            <span class="value" id="out-bounce" aria-hidden="true">0.00</span>
+            <input class="slider" id="dial-bounce" type="range" min="0" max="0.8" step="0.05" value="0">
+          </div>
+          <div class="dial">
+            <label for="dial-stagger">Stagger</label>
+            <span class="value" id="out-stagger" aria-hidden="true">40 ms</span>
+            <input class="slider" id="dial-stagger" type="range" min="0" max="200" step="5" value="40">
+          </div>
+        </div>
+
+        <label class="check"><input type="checkbox" id="everywhere"> Use it for every figure on this page</label>
+      </div>
+
+      <div class="tune-stage">
+        <p class="tune-figure" aria-live="off"><span class="fig" id="tune-fig">48,205</span></p>
+        <button class="plain" id="reroll" type="button">Roll again</button>
+      </div>
+
+      <div class="recipe">
+        <pre><code id="recipe">createNumericText(el)</code></pre>
+        <button class="plain" id="copy-recipe" type="button">Copy</button>
+      </div>
+    </section>
+
+    <section class="row" id="light" aria-labelledby="slow">
+      <div class="row-words">
+        <h2 id="slow">It lets go of the blur before it drops a frame</h2>
+        <p>While figures roll, it times its own frames. On a device that falls behind, the roll first loses its blur, then everything but a short rise and fade, and it gets them back when there is room. A figure out of sight swaps without rolling at all.</p>
+        <div class="segments" id="quality" role="group" aria-label="Weight of the roll">
+          <button type="button" data-quality="auto" aria-pressed="true">auto</button>
+          <button type="button" data-quality="high" aria-pressed="false">high</button>
+          <button type="button" data-quality="medium" aria-pressed="false">medium</button>
+          <button type="button" data-quality="low" aria-pressed="false">low</button>
+        </div>
+        <p class="note" id="quality-note" role="status">Auto is at high on this device.</p>
+      </div>
+      <p class="row-figure clock" aria-live="off"><span class="fig" id="lap">0:00.00</span></p>
+    </section>
+
     <section class="install" id="install" aria-labelledby="use">
       <div class="install-words">
         <h2 id="use">Put it on your page</h2>

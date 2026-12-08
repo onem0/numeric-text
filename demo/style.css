@@ -25,6 +25,8 @@
   --red-wash: oklch(55% 0.2 28 / 0.18);
   --serif: 'Newsreader', 'Iowan Old Style', Georgia, serif;
   --mono: 'DM Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  /* The figures' own face and weight: the page's serif at each figure's own weight, until another is picked. */
+  --figure: var(--serif);
   --ease: cubic-bezier(.2, .7, .2, 1);
   --gutter: clamp(1rem, 4vw, 3.5rem);
 }
@@ -82,18 +84,20 @@ h1 { font-size: clamp(2.1rem, 1.2rem + 3.4vw, 3.6rem); line-height: 1.04; letter
 .lede { margin-top: 1.25rem; max-width: 34rem; font-size: 1.12rem; color: var(--ink-soft); }
 .lede code { color: var(--ink); }
 
+/* The controls sit under the figure at every width. Beside it they would have to drop below
+   whenever the number grew too wide for the row, and the figure would jump up to make room. */
 .hero-stage {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 1.5rem 3rem;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1.5rem;
   align-self: end;
 }
 .hero-figure {
   display: block;
-  font-size: clamp(5.5rem, 23vw, 19rem);
-  font-weight: 340;
+  font-family: var(--figure);
+  font-size: clamp(5.5rem, min(23vw, 36svh), 19rem);
+  font-weight: var(--figure-weight, 340);
   line-height: 0.86;
   letter-spacing: -0.035em;
   /* Room for the roll, which leaves the line for a moment. */
@@ -105,7 +109,6 @@ h1 { font-size: clamp(2.1rem, 1.2rem + 3.4vw, 3.6rem); line-height: 1.04; letter
   grid-template-columns: auto auto 1fr;
   align-items: center;
   gap: 0.75rem 0.75rem;
-  padding-bottom: clamp(0.5rem, 2.2vw, 2rem);
 }
 .hint { grid-column: 1 / -1; font-size: 0.9rem; color: var(--ink-soft); }
 
@@ -163,12 +166,13 @@ h1 { font-size: clamp(2.1rem, 1.2rem + 3.4vw, 3.6rem); line-height: 1.04; letter
 }
 .row-words { max-width: 27rem; }
 h2 { font-size: clamp(1.5rem, 1.2rem + 1vw, 1.9rem); line-height: 1.14; letter-spacing: -0.014em; }
-.row-words > p, .install-words > p { margin-top: 0.9rem; color: var(--ink-soft); }
+.row-words > p, .install-words > p, .tune-words > p { margin-top: 0.9rem; color: var(--ink-soft); }
 .row-words code { color: var(--ink); }
 
 .row-figure { font-weight: 360; line-height: 1.08; letter-spacing: -0.022em; }
 .sentence { font-size: clamp(1.9rem, 1rem + 3.3vw, 3.6rem); color: var(--ink-soft); font-weight: 300; }
-.sentence .fig { color: var(--ink); font-weight: 440; }
+.fig { font-family: var(--figure); font-weight: var(--figure-weight, inherit); }
+.sentence .fig { color: var(--ink); font-weight: var(--figure-weight, 440); }
 .clock { font-size: clamp(3.6rem, 12.5vw, 10rem); line-height: 0.9; letter-spacing: -0.035em; font-weight: 320; }
 .free { font-size: clamp(1.9rem, 1rem + 3.3vw, 3.6rem); min-height: 2.2em; overflow-wrap: anywhere; }
 .locale { font-size: clamp(2.4rem, 7.4vw, 6rem); line-height: 0.95; letter-spacing: -0.03em; }
@@ -245,8 +249,73 @@ h2 { font-size: clamp(1.5rem, 1.2rem + 1vw, 1.9rem); line-height: 1.14; letter-s
 }
 .chips button:hover, .segments button:hover { border-color: var(--ink); }
 .segments { margin-top: 1.75rem; }
+.field + .segments { margin-top: 0.6rem; }
 .segments button { font-family: var(--mono); font-size: 0.8rem; padding-block: 0.5rem; }
 .segments button[aria-pressed='true'] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+
+.row-words > .note { font-size: 0.9rem; }
+
+/* --- Tune: the roll, set by hand. The figure stays put at the top; what it is made of is
+   written out below and grows upwards. --- */
+
+.tune {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
+  grid-template-rows: 1fr auto;
+  grid-template-areas: 'words stage' 'words recipe';
+  gap: 2rem clamp(2rem, 6vw, 6rem);
+  margin-inline: var(--gutter);
+  padding-top: clamp(3.5rem, 9vw, 7rem);
+  padding-bottom: clamp(3.5rem, 9vw, 7rem);
+  border-top: 1px solid var(--line);
+}
+.tune-words { grid-area: words; max-width: 27rem; }
+.tune-stage { grid-area: stage; }
+.tune-figure {
+  font-size: clamp(3rem, 10vw, 8.5rem);
+  font-weight: 330;
+  line-height: 0.95;
+  letter-spacing: -0.035em;
+  /* Room for the longest roll, which leaves the line by more than its own height. */
+  padding-block: 0.12em;
+}
+.tune-stage .plain { margin: 0.5rem 0 0; }
+
+.dials {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.35rem 1.75rem;
+  margin-top: 1.9rem;
+}
+.dial { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: 0.75rem; }
+.dial label { font-size: 0.9rem; color: var(--ink-soft); }
+.dial .value { font-family: var(--mono); font-size: 0.8rem; }
+.dial .slider { grid-column: 1 / -1; height: 2.5rem; }
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: fit-content;
+  margin-top: 1.25rem;
+  font-size: 0.94rem;
+  cursor: pointer;
+}
+.check input { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--red); cursor: pointer; }
+
+.recipe {
+  grid-area: recipe;
+  align-self: end;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9rem 0;
+  border-block: 1px solid var(--ink);
+}
+.recipe pre { min-width: 0; margin: 0; overflow-x: auto; font-size: 0.95rem; line-height: 1.6; tab-size: 2; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.recipe pre code { font-size: 0.9em; }
+.recipe .plain { flex: none; margin: 0; padding: 0; font-size: 0.94rem; min-width: 3.6em; text-align: right; }
 
 /* --- Install --- */
 
@@ -310,11 +379,27 @@ h2 { font-size: clamp(1.5rem, 1.2rem + 1vw, 1.9rem); line-height: 1.14; letter-s
 
 @media (max-width: 52rem) {
   .row, .install { grid-template-columns: minmax(0, 1fr); align-items: start; }
+  .tune { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; grid-template-areas: 'stage' 'words' 'recipe'; }
+  /* The figure stays in sight while the dials below it are turned. */
+  .tune-stage {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-inline: calc(var(--gutter) * -1);
+    padding: 0.6rem var(--gutter) 0.5rem;
+    overflow: clip;
+    background: var(--paper);
+    border-bottom: 1px solid var(--line);
+  }
+  .tune-stage .plain { flex: none; margin: 0; }
+  .tune-words { max-width: 34rem; }
   .row-figure { order: -1; }
   .row-words, .install-words { max-width: 34rem; }
   .hero { min-height: calc(100svh - 3.25rem); }
-  .hero-stage { flex-direction: column; align-items: flex-start; }
-  .hero-controls { padding-bottom: 0; }
   .code pre { padding-inline: 1.1rem; font-size: 0.78rem; }
 }
 

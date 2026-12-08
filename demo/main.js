@@ -1,4 +1,12 @@
-import { createNumericText } from './dist/index.js'
+import {
+  createNumericText,
+  numericTextQuality,
+  numericTextSwiftUI,
+  onNumericTextQuality,
+  resolveNumericTextEffect,
+  setNumericTextDefaults,
+  setNumericTextQuality,
+} from './dist/index.js'
 
 const $ = id => document.getElementById(id)
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
@@ -122,22 +130,201 @@ for (const segment of segments) {
   })
 }
 
+// --- The roll, set by hand: a preset, and whatever differs from it ---
+
+/** The stagger the engine starts with. */
+const STAGGER = 40
+const tuned = createNumericText($('tune-fig'), { locale: 'en' })
+const everywhere = $('everywhere')
+const presetButtons = [...document.querySelectorAll('#presets button')]
+/** Each dial: the option it sets, how its value is written, and where a preset keeps that value. */
+const DIALS = [
+  { key: 'duration', digits: 0, unit: ' ms', of: effect => effect.duration },
+  { key: 'y', digits: 2, unit: ' em', of: effect => effect.enter.y },
+  { key: 'blur', digits: 2, unit: ' em', of: effect => effect.enter.blur },
+  { key: 'scale', digits: 2, unit: '', of: effect => effect.enter.scale },
+  { key: 'bounce', digits: 2, unit: '', of: effect => effect.bounce },
+  { key: 'stagger', digits: 0, unit: ' ms', of: () => STAGGER },
+].map(dial => ({ ...dial, input: $(`dial-${dial.key}`), out: createNumericText($(`out-${dial.key}`), { locale: 'en' }) }))
+
+let preset = 'default'
+let stagger = STAGGER
+/** What the dials say that the preset does not. */
+let changes = {}
+
+const written = (dial, value) => `${value.toFixed(dial.digits)}${dial.unit}`
+
+/** What only SwiftUI's set of options sets; any other preset takes it back. */
+const PLAIN = Object.fromEntries(Object.keys(numericTextSwiftUI).map(key => [key, undefined]))
+
+/** The options as they stand, and the same as code. */
+function recipe() {
+  const keys = Object.keys(changes)
+  const swiftui = preset === 'swiftui'
+  const effect = keys.length ? { ...(preset === 'default' ? {} : { preset }), ...changes } : preset
+  // SwiftUI's stagger is more than a number: where it starts and how long it may take in all.
+  const staggered = swiftui ? { ...numericTextSwiftUI.stagger, each: stagger } : stagger
+  const lines = []
+  if (swiftui) lines.push('  ...numericTextSwiftUI,')
+  if (keys.length) {
+    lines.push('  effect: {')
+    if (preset !== 'default') lines.push(`    preset: '${preset}',`)
+    for (const key of keys) lines.push(`    ${key}: ${changes[key]},`)
+    lines.push('  },')
+  }
+  else if (preset !== 'default' && !swiftui) {
+    lines.push(`  effect: '${preset}',`)
+  }
+  if (swiftui && stagger !== numericTextSwiftUI.stagger.each) lines.push(`  stagger: { each: ${stagger}, max: ${staggered.max}, from: '${staggered.from}' },`)
+  if (!swiftui && stagger !== STAGGER) lines.push(`  stagger: ${stagger},`)
+  const call = everywhere.checked ? 'setNumericTextDefaults(' : 'createNumericText(el'
+  const whole = swiftui && lines.length === 1
+  const code = whole
+    ? `${call}${everywhere.checked ? '' : ', '}numericTextSwiftUI)`
+    : lines.length
+      ? `${call}${everywhere.checked ? '' : ', '}{\n${lines.join('\n')}\n})`
+      : everywhere.checked ? 'setNumericTextDefaults({})' : 'createNumericText(el)'
+  return { options: { ...PLAIN, ...(swiftui ? numericTextSwiftUI : {}), effect, stagger: staggered }, code }
+}
+
+let rolled = 0
+let rolling = 0
+/** Another number, with every digit new, so the whole effect shows. */
+function roll() {
+  rolled = performance.now()
+  let to = tuned.text
+  while (to === tuned.text) to = String(10000 + Math.floor(Math.random() * 90000))
+  tuned.show(Number(to))
+}
+/** Rolls now, or as soon as the last roll is far enough behind to get the whole effect again. */
+function rollSoon() {
+  clearTimeout(rolling)
+  rolling = setTimeout(roll, Math.max(0, 520 - (performance.now() - rolled)))
+}
+
+function tune() {
+  const { options, code } = recipe()
+  tuned.configure(options)
+  setNumericTextDefaults(everywhere.checked ? options : PLAIN)
+  $('recipe').textContent = code
+  rollSoon()
+}
+
+function choose(name) {
+  preset = name
+  changes = {}
+  const effect = resolveNumericTextEffect(name)
+  for (const button of presetButtons) button.setAttribute('aria-pressed', String(button.dataset.preset === name))
+  // The stagger belongs to the set, not to the glyph: SwiftUI's is 120 ms, any other goes back to 40.
+  stagger = name === 'swiftui' ? numericTextSwiftUI.stagger.each : STAGGER
+  for (const dial of DIALS) {
+    const value = dial.key === 'stagger' ? stagger : dial.of(effect)
+    dial.input.value = String(value)
+    dial.out.show(written(dial, value))
+    dial.input.setAttribute('aria-valuetext', written(dial, value).trim())
+  }
+  tune()
+}
+
+for (const button of presetButtons) button.addEventListener('click', () => choose(button.dataset.preset))
+
+/** The faces the figures can be set in, each with the weight it reads best at (none: every figure keeps its own). */
+const FONTS = {
+  serif: {},
+  sans: { family: "system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif", weight: 600 },
+  rounded: { family: "ui-rounded, 'SF Pro Rounded', 'Arial Rounded MT Bold', 'Nunito', system-ui, sans-serif", weight: 700 },
+  mono: { family: 'var(--mono)', weight: 400 },
+}
+const fontButtons = [...document.querySelectorAll('#fonts button')]
+for (const button of fontButtons) {
+  button.addEventListener('click', () => {
+    const { family, weight } = FONTS[button.dataset.font]
+    for (const b of fontButtons) b.setAttribute('aria-pressed', String(b === button))
+    const page = document.documentElement.style
+    if (family) page.setProperty('--figure', family)
+    else page.removeProperty('--figure')
+    if (weight) page.setProperty('--figure-weight', String(weight))
+    else page.removeProperty('--figure-weight')
+  })
+}
+for (const dial of DIALS) {
+  dial.input.addEventListener('input', () => {
+    const value = Number(dial.input.value)
+    dial.out.show(written(dial, value))
+    dial.input.setAttribute('aria-valuetext', written(dial, value).trim())
+    if (dial.key === 'stagger') stagger = value
+    else if (Math.abs(value - dial.of(resolveNumericTextEffect(preset))) < 1e-6) delete changes[dial.key]
+    else changes[dial.key] = value
+    tune()
+  })
+}
+everywhere.addEventListener('change', tune)
+$('reroll').addEventListener('click', roll)
+
+// --- How heavy the roll is: left to the device, or held ---
+
+const lap = createNumericText($('lap'))
+const levels = [...document.querySelectorAll('#quality button')]
+const note = $('quality-note')
+let held = 'auto'
+
+function weigh() {
+  note.textContent = held === 'auto' ? `Auto is at ${numericTextQuality()} on this device.` : `Held at ${held}, on every figure of this page.`
+}
+for (const level of levels) {
+  level.addEventListener('click', () => {
+    held = level.dataset.quality
+    for (const l of levels) l.setAttribute('aria-pressed', String(l === level))
+    setNumericTextQuality(held)
+    weigh()
+  })
+}
+onNumericTextQuality(weigh)
+weigh()
+
+/** A stopwatch whose hundredths change every frame; it runs only while it can be seen. */
+let lapStart = 0
+let lapFrame = 0
+let lapTimer = 0
+function lapShow(now) {
+  const t = ((now - lapStart) / 1000) % 600
+  const whole = `${Math.floor(t / 60)}:${two(Math.floor(t % 60))}`
+  // Hundredths racing by are motion too: with reduced motion the seconds tick alone.
+  lap.show(reduced.matches ? `${whole}.00` : `${whole}.${two(Math.floor((t * 100) % 100))}`, { value: t })
+}
+function lapRun(now) {
+  lapShow(now)
+  if (reduced.matches) lapTimer = setTimeout(() => lapRun(performance.now()), 1000)
+  else lapFrame = requestAnimationFrame(lapRun)
+}
+new IntersectionObserver(([entry]) => {
+  cancelAnimationFrame(lapFrame)
+  clearTimeout(lapTimer)
+  if (!entry.isIntersecting) return
+  lapStart = performance.now()
+  lapRun(lapStart)
+}).observe($('light'))
+
 // --- Install ---
 
-const copy = $('copy')
-let copied = 0
-copy.addEventListener('click', async () => {
-  try {
-    await navigator.clipboard.writeText($('command').textContent)
-    copy.textContent = 'Copied'
-  }
-  catch {
-    copy.textContent = 'Select it'
-    getSelection()?.selectAllChildren($('command'))
-  }
-  clearTimeout(copied)
-  copied = setTimeout(() => { copy.textContent = 'Copy' }, 1800)
-})
+/** A button that copies what `source` holds, and says so in place. */
+function copyButton(button, source) {
+  let copied = 0
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(source.textContent)
+      button.textContent = 'Copied'
+    }
+    catch {
+      button.textContent = 'Select it'
+      getSelection()?.selectAllChildren(source)
+    }
+    clearTimeout(copied)
+    copied = setTimeout(() => { button.textContent = 'Copy' }, 1800)
+  })
+}
+copyButton($('copy'), $('command'))
+copyButton($('copy-recipe'), $('recipe'))
 
 const tabs = [...document.querySelectorAll('[role="tab"]')]
 function select(tab) {
