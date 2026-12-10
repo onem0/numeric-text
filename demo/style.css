@@ -270,7 +270,8 @@ h2 { font-size: clamp(1.5rem, 1.2rem + 1vw, 1.9rem); line-height: 1.14; letter-s
   border-top: 1px solid var(--line);
 }
 .tune-words { grid-area: words; max-width: 27rem; }
-.tune-stage { grid-area: stage; }
+/* The figure stays in sight while the controls below the dials are set. */
+.tune-stage { grid-area: stage; position: sticky; top: clamp(1.5rem, 6vh, 3rem); align-self: start; }
 .tune-figure {
   font-size: clamp(3rem, 10vw, 8.5rem);
   font-weight: 330;
@@ -280,6 +281,8 @@ h2 { font-size: clamp(1.5rem, 1.2rem + 1vw, 1.9rem); line-height: 1.14; letter-s
   padding-block: 0.12em;
 }
 .tune-stage .plain { margin: 0.5rem 0 0; }
+.tune-figure[data-align='center'] { text-align: center; }
+.tune-figure[data-align='end'] { text-align: end; }
 
 .dials {
   display: grid;
@@ -291,6 +294,11 @@ h2 { font-size: clamp(1.5rem, 1.2rem + 1vw, 1.9rem); line-height: 1.14; letter-s
 .dial label { font-size: 0.9rem; color: var(--ink-soft); }
 .dial .value { font-family: var(--mono); font-size: 0.8rem; }
 .dial .slider { grid-column: 1 / -1; height: 2.5rem; }
+
+/* How the digits move sideways, ruled off from how they roll. */
+.moves { margin-top: 2.1rem; padding-top: 1.6rem; border-top: 1px solid var(--line); }
+.moves-intro { font-size: 0.94rem; color: var(--ink-soft); }
+.moves .field { margin-top: 1.35rem; }
 
 .check {
   display: flex;
@@ -396,6 +404,7 @@ h2 { font-size: clamp(1.5rem, 1.2rem + 1vw, 1.9rem); line-height: 1.14; letter-s
     border-bottom: 1px solid var(--line);
   }
   .tune-stage .plain { flex: none; margin: 0; }
+  .tune-figure { flex: 1 1 auto; min-width: 0; }
   .tune-words { max-width: 34rem; }
   .row-figure { order: -1; }
   .row-words, .install-words { max-width: 34rem; }

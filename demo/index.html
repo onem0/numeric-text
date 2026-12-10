@@ -99,7 +99,7 @@
     <section class="tune" aria-labelledby="tune">
       <div class="tune-words">
         <h2 id="tune">Make it roll your way</h2>
-        <p>Every part of the roll can be set: how far a digit travels, how soft it gets, how long it takes, how it springs. Start from a preset and change what you like. <code>swiftui</code> is SwiftUI's own roll, measured from a recording of it.</p>
+        <p>Every part of the roll can be set: how far a digit travels, how soft it gets, how long it takes, how it springs, how the digits move sideways and in what order. Start from a preset and change what you like. <code>swiftui</code> is SwiftUI's own roll, measured from a recording of it.</p>
 
         <div class="segments" id="presets" role="group" aria-label="Preset">
           <button type="button" data-preset="default" aria-pressed="true">default</button>
@@ -152,6 +152,41 @@
             <label for="dial-stagger">Stagger</label>
             <span class="value" id="out-stagger" aria-hidden="true">40 ms</span>
             <input class="slider" id="dial-stagger" type="range" min="0" max="200" step="5" value="40">
+          </div>
+        </div>
+
+        <div class="moves">
+          <p class="moves-intro">When the number gets longer or shorter, the digits that stay have to move. Say how, and in what order it all happens.</p>
+
+          <p class="field" id="shift-label">A glyph whose place shifts</p>
+          <div class="segments" data-option="shift" role="group" aria-labelledby="shift-label">
+            <button type="button" data-value="slide" aria-pressed="true">slide</button>
+            <button type="button" data-value="jump" aria-pressed="false">jump</button>
+            <button type="button" data-value="replace" aria-pressed="false">replace</button>
+          </div>
+
+          <p class="field" id="anchor-label">The edge that holds still</p>
+          <div class="segments" data-option="anchor" role="group" aria-labelledby="anchor-label">
+            <button type="button" data-value="auto" aria-pressed="true">auto</button>
+            <button type="button" data-value="start" aria-pressed="false">start</button>
+            <button type="button" data-value="center" aria-pressed="false">center</button>
+            <button type="button" data-value="end" aria-pressed="false">end</button>
+          </div>
+
+          <p class="field" id="sequence-label">In what order</p>
+          <div class="segments" data-option="sequence" role="group" aria-labelledby="sequence-label">
+            <button type="button" data-value="together" aria-pressed="true">together</button>
+            <button type="button" data-value="leave-first" aria-pressed="false">leave-first</button>
+            <button type="button" data-value="shift-first" aria-pressed="false">shift-first</button>
+          </div>
+
+          <p class="field" id="from-label">The stagger starts at</p>
+          <div class="segments" data-option="from" role="group" aria-labelledby="from-label">
+            <button type="button" data-value="end" aria-pressed="true">end</button>
+            <button type="button" data-value="start" aria-pressed="false">start</button>
+            <button type="button" data-value="center" aria-pressed="false">center</button>
+            <button type="button" data-value="edges" aria-pressed="false">edges</button>
+            <button type="button" data-value="random" aria-pressed="false">random</button>
           </div>
         </div>
 
