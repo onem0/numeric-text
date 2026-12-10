@@ -64,6 +64,8 @@ const INTERVAL = 10
 /** At the lightest weight: every other frame at 60 Hz, and a place this rapid swaps without rolling. */
 const LOW_INTERVAL = 30
 const QUICK_PACE = 0.5
+/** With a `sequence`, the share of a part's time after which the next part starts. */
+const AFTER = 0.5
 /** With `interrupt: 'carry'`, a glyph counts as still coming in while it is fainter than this. */
 const CARRY_BELOW = 0.9
 /** The curve where CSS `linear()` is missing. */
@@ -73,13 +75,23 @@ const EASE_OUT = 'cubic-bezier(.2,.7,.2,1)'
 const NUMBER = /\d+(?:[.,'’\u00A0\u202F\u2009]\d+)*/g
 
 const SLOT_STYLE = 'position:relative;display:inline-block'
-const GLYPH_STYLE = 'display:inline-block'
+/**
+ * Room around a glyph's ink, in em: above and below, and to the sides. WebKit cuts what a filter
+ * draws to the element's box, and a digit's ink reaches past its box wherever the line is tighter
+ * than the font (a big figure set at `line-height: 0.9`): there the blur would flatten the tops of
+ * the digits until it is over. The room is padding, given back by a negative margin, so the glyph
+ * takes the place it always took; it catches no pointer either, so it covers nothing near it.
+ */
+const INK_Y = 0.4
+const INK_X = 0.2
+const INK = `padding:${INK_Y}em ${INK_X}em;margin:-${INK_Y}em -${INK_X}em`
+const GLYPH_STYLE = `display:inline-block;${INK};pointer-events:none`
 /**
  * A digit on its way out sits over the middle of its place while the new one comes in. As a flex
  * line it stays centred where the place is narrower than it (a digit giving way to a comma);
  * centred text would stick out to one side there.
  */
-const LEAVING_STYLE = 'display:flex;justify-content:center;position:absolute;top:0;left:0;right:0;pointer-events:none'
+const LEAVING_STYLE = `display:flex;justify-content:center;position:absolute;top:0;left:0;right:0;${INK};pointer-events:none`
 /** A place that went: out of the flow, fading where it stood. */
 const GONE_STYLE = 'position:absolute;pointer-events:none'
 /** The plain text for screen readers, out of sight. */
@@ -123,8 +135,8 @@ export interface NumericTextLook {
 
 /** One glyph of a change, as the `each` of an effect sees it. */
 export interface NumericTextGlyphChange {
-  /** Its place holds another character now, it is new, or it goes. */
-  type: 'swap' | 'enter' | 'leave'
+  /** Its place holds another character now, it is new, it goes, or it comes in anew where its place shifted to (`shift: 'replace'`). */
+  type: 'swap' | 'enter' | 'leave' | 'replace'
   /** Its place: "n0.i2" is the hundreds of the last number. */
   key: string
   kind: NumericTextGlyphKind
@@ -223,7 +235,39 @@ export interface NumericTextResolvedEffect {
 }
 
 /** Where a change starts rolling: at the last place, the first, the middle, both ends, or anywhere. */
-export type NumericTextStaggerFrom = 'end' | 'start' | 'center' | 'edges' | 'random'
+export type NumericTextStaggerFrom = 'end' | 'start' | 'left' | 'right' | 'center' | 'edges' | 'random' | ((glyph: NumericTextGlyphChange) => number)
+
+/**
+ * What a glyph does when its place on the line shifts (the text before it got wider or narrower,
+ * or it was matched to another position): glide there, be there at once, or not travel at all:
+ * leave where it stood and come in anew where it belongs now.
+ */
+export type NumericTextShift = 'slide' | 'jump' | 'replace'
+
+/** A glyph whose place shifts, as a `shift` function sees it. */
+export interface NumericTextShiftedGlyph {
+  key: string
+  kind: NumericTextGlyphKind
+  /** Its character now, and the one it had ("" for none). */
+  char: string
+  was: string
+  /** Where it is, counted from the left and from the right, and how many glyphs there are. */
+  index: number
+  place: number
+  count: number
+  /** How far it would travel, in px: negative to the left. */
+  by: number
+  /** The text shown now and the one before. */
+  text: string
+  previous: string
+}
+
+/** When the parts of a change start, in ms after it: the glyphs that go, the shifts, and the glyphs that come. */
+export interface NumericTextSequence {
+  leave?: number
+  shift?: number
+  enter?: number
+}
 
 export interface NumericTextRapidOptions {
   /** Changes this close together (ms) roll at the quickest, and from this far apart get the whole roll. */
@@ -297,14 +341,42 @@ export interface NumericTextOptions {
    */
   align?: 'place' | 'start' | 'end' | 'edges'
   /**
+   * How the words around the numbers change, with `align: 'place'`. "morph" (the default): letters
+   * the old and the new text share glide to their new place and the others come and go; a word
+   * that has little in common with the one before is swapped whole. "roll": every letter rolls in
+   * its place, like a digit.
+   */
+  letters?: 'morph' | 'roll'
+  /**
    * When the text gets wider or narrower: `true` lets a glyph that leaves stay where it stood
    * while its successor comes in where it will stand. By default both slide there together.
    */
   leaveInPlace?: boolean
   /** How the other glyphs glide to their new places; `false` lets them jump. */
   slide?: boolean | NumericTextTiming
+  /**
+   * What a glyph does when its place on the line shifts. "slide" (the default): it glides there.
+   * "jump": it is there at once. "replace": it does not travel; it leaves where it stood and comes
+   * in anew where it belongs now (101 → 1: the 1 on the right goes, a 1 comes in on the left). Or a
+   * function that decides glyph by glyph.
+   */
+  shift?: NumericTextShift | ((glyph: NumericTextShiftedGlyph) => NumericTextShift | undefined | void)
   /** How the figure's width follows, so what stands beside it glides along; `false` lets it jump. */
   width?: boolean | NumericTextTiming
+  /**
+   * Which edge of the figure holds still while it gets wider or narrower: "start" (what stands
+   * after it glides along), "end" (what stands before it does), "center", or "left" and "right".
+   * "auto" (the default) follows the `text-align` of the line the figure stands in.
+   */
+  anchor?: 'auto' | 'start' | 'end' | 'center' | 'left' | 'right'
+  /**
+   * The order of the parts of a change. "together" (the default): the old glyphs go, the others
+   * shift and the new ones come all at once. "leave-first": the old glyphs go first, and the rest
+   * shifts and the new ones come once they have nearly gone. "shift-first": the glyphs shift first,
+   * and the old ones go and the new ones come once they have nearly arrived. Or when each part
+   * starts, in ms after the change. Changes that come fast close the gaps.
+   */
+  sequence?: 'together' | 'leave-first' | 'shift-first' | NumericTextSequence
   /** How much faster glyphs already leaving go once another follows them. Default 3. */
   hurry?: number
   /** How many glyphs a place lets leave at once. Default 4. */
@@ -468,6 +540,8 @@ interface Effect {
   leaveCurve: string
   coming: Tracks
   going: Tracks
+  /** `origin` as it is set on a glyph, whose box holds room around its ink. */
+  inkOrigin: string
 }
 
 /** A plain crossfade: what every preset starts from. */
@@ -487,6 +561,7 @@ const PLAIN: Effect = {
   leaveCurve: '',
   coming: NO_TRACKS,
   going: NO_TRACKS,
+  inkOrigin: '',
 }
 
 const presets: Record<string, NumericTextEffectOptions> = {
@@ -621,11 +696,54 @@ function tracksOf(tracks: NumericTextTracks, duration: number, curve: string): T
   return out ?? NO_TRACKS
 }
 
+const ORIGIN_X: Record<string, number> = { left: 0, center: 50, right: 100 }
+const ORIGIN_Y: Record<string, number> = { top: 0, center: 50, bottom: 100 }
+
+/**
+ * A `transform-origin` written for the glyph as it stands, moved onto its box with the room
+ * around its ink (`INK`): it counts from the room's inner edge, and a share of the glyph is that
+ * share of the box without the room, in a `calc()` too. A var is taken to hold a length.
+ */
+function inkOrigin(origin: string): string {
+  // The values, split where no bracket is open.
+  const parts: string[] = []
+  let depth = 0
+  let part = ''
+  for (const char of origin.trim()) {
+    if (char === '(') depth++
+    else if (char === ')') depth--
+    if (/\s/.test(char) && !depth) {
+      if (part) parts.push(part)
+      part = ''
+    }
+    else {
+      part += char
+    }
+  }
+  if (part) parts.push(part)
+  if (!parts.length || parts.length > 3) return origin
+  const [a, b, z] = parts as [string, string?, string?]
+  // "top", "bottom left": the first names the height; otherwise the first is the width.
+  const yFirst = (a in ORIGIN_Y && a !== 'center') || (b !== undefined && b in ORIGIN_X && b !== 'center')
+  const x = yFirst ? b ?? 'center' : a
+  const y = yFirst ? a : b ?? 'center'
+  const at = (v: string, keys: Record<string, number>, room: number) => {
+    const share = keys[v]
+    // A bare 0 is a number inside calc(), not a length.
+    const given = share !== undefined ? `${share}%` : /^[-+]?\d*\.?\d+$/.test(v) ? `${v}px` : v
+    // A percentage counts on the box with the room on both sides: so much less of that.
+    const shares = given.replace(/(-?\d*\.?\d+)%/g, (_, p: string) => `(${p}% - ${round(2 * room * Number(p) / 100)}em)`)
+    return `calc(${shares} + ${room}em)`
+  }
+  return `${at(x, ORIGIN_X, INK_X)} ${at(y, ORIGIN_Y, INK_Y)}${z ? ` ${z}` : ''}`
+}
+
 function finish(e: Effect): Effect {
   e.curve = e.easing ?? springCurve(e.bounce)
   e.leaveCurve = e.leaveEasing ?? e.easing ?? springCurve(0)
   e.coming = tracksOf(e.enterTracks, e.duration, e.curve)
   e.going = tracksOf(e.leaveTracks, e.leaveDuration, e.leaveCurve)
+  e.inkOrigin = e.origin ? inkOrigin(e.origin) : ''
   return e
 }
 
@@ -661,6 +779,9 @@ interface Settings {
   down: Effect
   stagger: { each: number, max: number, from: NumericTextStaggerFrom }
   rapid: Rapid | null
+  shift: NumericTextShift | ((glyph: NumericTextShiftedGlyph) => NumericTextShift | undefined | void)
+  anchor: NonNullable<NumericTextOptions['anchor']>
+  sequence: NonNullable<NumericTextOptions['sequence']>
   all: boolean
   carry: boolean
   fromStart: boolean
@@ -723,6 +844,9 @@ function resolve(o: NumericTextOptions, reduced: boolean): Settings {
       ? { ...STAGGER, each: 0 }
       : typeof s === 'number' ? { ...STAGGER, each: s } : typeof s === 'object' ? withGiven(STAGGER, s) : STAGGER,
     rapid: o.rapid === false ? null : typeof o.rapid === 'object' ? withGiven(RAPID, o.rapid) : RAPID,
+    shift: o.shift ?? 'slide',
+    anchor: o.anchor ?? 'auto',
+    sequence: reduced ? 'together' : o.sequence ?? 'together',
     all: o.roll === 'all',
     carry: o.interrupt === 'carry',
     fromStart: o.align === 'start' || o.align === 'edges',
@@ -747,7 +871,7 @@ function paceOf(gap: number, rapid: Rapid): Pace {
  * The order the changed places start in: for each place, how many steps of the stagger it waits.
  * The places come sorted from the last to the first.
  */
-function waits(places: number[], from: NumericTextStaggerFrom): Map<number, number> {
+function waits(places: number[], from: 'end' | 'start' | 'center' | 'edges' | 'random'): Map<number, number> {
   const n = places.length
   const mid = (n - 1) / 2
   const shuffled = places.map((_, i) => i)
@@ -818,6 +942,32 @@ export function formatNumericText(value: number, locale?: string, format?: Intl.
 }
 
 /**
+ * Scripts whose letters join one another or run from right to left. Taken apart letter by letter
+ * they would lose their shapes or their order, so a word of them is one glyph.
+ */
+const JOINED = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Mongolian}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Thai}\p{Script=Lao}\p{Script=Tibetan}\p{Script=Myanmar}\p{Script=Khmer}\p{Script=Balinese}\p{Script=Javanese}]/u
+/** What clings to the character before it, where there is no Intl.Segmenter to tell. */
+const CLINGS = /^[\p{M}‌‍︀-️]/u
+let graphemes: Intl.Segmenter | null | undefined
+
+/**
+ * Text as the glyphs it is drawn with: a letter with its accents, an emoji with all it is made of,
+ * and a word of a script that joins its letters or runs right to left, whole.
+ */
+function units(text: string): string[] {
+  if (graphemes === undefined) graphemes = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null
+  const out: string[] = []
+  const pieces = graphemes ? Array.from(graphemes.segment(text), s => s.segment) : Array.from(text)
+  for (const piece of pieces) {
+    const last = out.length - 1
+    const prev = out[last]
+    if (prev !== undefined && ((!graphemes && (CLINGS.test(piece) || prev.endsWith('‍'))) || (JOINED.test(piece) && JOINED.test(prev)))) out[last] = prev + piece
+    else out.push(piece)
+  }
+  return out
+}
+
+/**
  * Splits text into keyed glyphs. Numbers are counted from the end, so a prefix that comes or goes
  * ("−", "€") leaves the number's keys alone; the text before a number is keyed from the number
  * leftwards, text after the last number from there rightwards (" ct", " dB" keep their keys).
@@ -837,7 +987,7 @@ export function parseNumericText(text: string, decimal = '.'): ParsedNumericText
   const numbers: number[] = []
   let numbersAfter = parts.filter(p => p.number).length
   parts.forEach((part, i) => {
-    const chars = [...part.text]
+    const chars = part.number ? [...part.text] : units(part.text)
     if (!part.number) {
       // Before a number: keyed by distance to it. After the last one: by distance from it.
       const trailing = numbersAfter === 0
@@ -860,6 +1010,84 @@ export function parseNumericText(text: string, decimal = '.'): ParsedNumericText
     numbers.push((negative ? -1 : 1) * Number(digits))
   })
   return { glyphs, numbers }
+}
+
+/** The longest run two lists share in order, as pairs of indices; none when that would take too long. */
+function common(a: readonly string[], b: readonly string[]): Array<[number, number]> {
+  const n = a.length
+  const m = b.length
+  if (!n || !m || n * m > 40000) return []
+  const table = new Uint16Array((n + 1) * (m + 1))
+  const at = (i: number, j: number) => i * (m + 1) + j
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      table[at(i, j)] = a[i] === b[j] ? table[at(i + 1, j + 1)]! + 1 : Math.max(table[at(i + 1, j)]!, table[at(i, j + 1)]!)
+    }
+  }
+  const pairs: Array<[number, number]> = []
+  let i = 0
+  let j = 0
+  while (i < n && j < m) {
+    if (a[i] === b[j]) pairs.push([i++, j++])
+    else if (table[at(i + 1, j)]! >= table[at(i, j + 1)]!) i++
+    else j++
+  }
+  return pairs
+}
+
+/** A word, or one mark between words: what text is matched by before its letters are. */
+const WORDLIKE = /^[\p{L}\p{M}\p{N}]/u
+
+/**
+ * Which of the old letters each new one is (-1 for none), the way text morphs: whole words that
+ * stay are the same, and between them, the letters of what changed are matched only where the two
+ * have much in common, so a word that becomes another is swapped whole rather than torn apart.
+ */
+function matchLetters(from: readonly string[], to: readonly string[]): number[] {
+  const words = (chars: readonly string[]) => {
+    const out: Array<{ text: string, start: number, end: number }> = []
+    chars.forEach((char, i) => {
+      const last = out[out.length - 1]
+      if (last && last.end === i && WORDLIKE.test(char) && WORDLIKE.test(chars[i - 1]!)) {
+        last.text += char
+        last.end = i + 1
+      }
+      else {
+        out.push({ text: char, start: i, end: i + 1 })
+      }
+    })
+    return out
+  }
+  const match = new Array<number>(to.length).fill(-1)
+  const a = words(from)
+  const b = words(to)
+  // Letters between two words that stay: what they start and end with stays, and the rest is
+  // matched one by one only if nearly all of it is alike ("ticket" and "karte" are not, nor are
+  // "Mitgliedschaft" and "Tageskarte", though they share five letters). If all that comes to
+  // less than two fifths of the longer, it is another word: swapped whole, not a lone "t" that
+  // "Tagesticket" and "Mitgliedschaft" end with gliding across.
+  const between = (fromStart: number, fromEnd: number, toStart: number, toEnd: number) => {
+    const longest = Math.max(fromEnd - fromStart, toEnd - toStart)
+    const found: Array<[number, number]> = []
+    while (fromStart < fromEnd && toStart < toEnd && from[fromStart] === to[toStart]) found.push([toStart++, fromStart++])
+    while (fromStart < fromEnd && toStart < toEnd && from[fromEnd - 1] === to[toEnd - 1]) found.push([--toEnd, --fromEnd])
+    const x = from.slice(fromStart, fromEnd)
+    const y = to.slice(toStart, toEnd)
+    const pairs = common(x, y)
+    if (pairs.length * 4 >= Math.max(x.length, y.length) * 3) for (const [i, j] of pairs) found.push([toStart + j, fromStart + i])
+    if (found.length * 5 < longest * 2) return
+    for (const [j, i] of found) match[j] = i
+  }
+  let fromAt = 0
+  let toAt = 0
+  for (const [i, j] of [...common(a.map(w => w.text), b.map(w => w.text)), [a.length, b.length] as [number, number]]) {
+    between(fromAt, a[i]?.start ?? from.length, toAt, b[j]?.start ?? to.length)
+    const word = b[j]
+    if (word) for (let k = 0; k < word.end - word.start; k++) match[word.start + k] = a[i]!.start + k
+    fromAt = a[i]?.end ?? from.length
+    toAt = word?.end ?? to.length
+  }
+  return match
 }
 
 /** Which way the change goes: the value if given, else the first number that differs, read from the left. */
@@ -909,8 +1137,10 @@ interface Slot {
   rolling: Run[]
   from: Look
   leaving: Leaving[]
-  /** The slides it is on, to its place of now. */
-  slides: Animation[]
+  /** The slides it is on, to its place of now, each with how far off it starts. */
+  slides: Array<{ anim: Animation, by: number }>
+  /** The kerning between its letter and the next, in em: given as its right margin. */
+  kern: number
   /** Its width as last measured; NaN when that may no longer hold. */
   width: number
   /** The change that last found it in the text, made it, and measured where it stood. */
@@ -946,9 +1176,30 @@ function slotOf(g: NumericTextGlyph): Slot {
   el.append(glyph)
   return {
     key: g.key, char: g.char, kind: g.kind, el, glyph, changed: -Infinity, rolling: [], from: REST, leaving: [], slides: [],
-    width: NaN, seen: 0, born: 0, measured: 0, left: 0, mid: 0, dx: 0, dmid: 0, grew: 0,
+    kern: 0, width: NaN, seen: 0, born: 0, measured: 0, left: 0, mid: 0, dx: 0, dmid: 0, grew: 0,
   }
 }
+
+// --- Kerning: what the font sets between two letters, which glyphs apart from each other lose ---
+
+/**
+ * The figures that kern, to measure their letters again once a font has come in. Held weakly: a
+ * figure that is thrown away without `destroy()` goes all the same.
+ */
+const kerners = new Set<WeakRef<() => void>>()
+
+if (typeof document !== 'undefined' && document.fonts?.addEventListener) {
+  document.fonts.addEventListener('loadingdone', () => {
+    for (const ref of [...kerners]) {
+      const again = ref.deref()
+      if (again) again()
+      else kerners.delete(ref)
+    }
+  })
+}
+
+/** Where kerning is measured: out of sight and out of the flow, in the figure's own font. */
+const RULER_STYLE = 'position:absolute;left:0;top:0;visibility:hidden;white-space:pre;pointer-events:none'
 
 /**
  * How a glyph looks right now, mid-roll or not, so leaving can start from there. Worked out from
@@ -1344,8 +1595,18 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
   /** Matched by the edges: the keys that roll though their character is the same, and a count for new keys. */
   let anew: Set<string> | undefined
   let unique = 0
+  /** Whether words morph: with letters left to morph, by place value. */
+  const morphs = () => (!config().align || config().align === 'place') && config().letters !== 'roll'
+  const alignment = () => `${config().align ?? 'place'} ${morphs() ? 'morph' : 'roll'}`
   /** The way the glyphs on the page are keyed; when the options say another, they are laid out anew. */
-  let aligned = config().align
+  let aligned = alignment()
+  /**
+   * Whether the font may kern (undefined: not read yet; false where the page turns kerning off),
+   * and the kerning of pairs of letters as measured in this figure, in px. Kept until the figure's
+   * size or a font coming in says the font may have changed.
+   */
+  let kerns: boolean | undefined
+  const kerning = new Map<string, number>()
 
   // What one frame's change works with, from measuring to animating.
   let mode = IDLE
@@ -1365,6 +1626,28 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
   let reads = false
   let trusted = false
   let shifted = false
+  /** When the parts of this change start, whether anything of it leaves, and which edge of the figure holds still. */
+  let phase = { leave: 0, shift: 0, enter: 0 }
+  let leaves = false
+  let edge: 'left' | 'right' | 'center' = 'left'
+  let widthMoves = false
+
+  /**
+   * When the old glyphs go, the others shift and the new ones come, by `sequence`. A part that
+   * comes after another starts once that one is nearly over (half its time: its spring is nine
+   * tenths of the way there), so the figure is never empty in between.
+   */
+  function phasesOf(e: Effect) {
+    const q = st.sequence
+    const gone = leaves ? e.leaveDuration * AFTER : 0
+    const slid = (st.slide?.duration ?? 0) * AFTER
+    const t = q === 'together' ? { leave: 0, shift: 0, enter: 0 }
+      : q === 'leave-first' ? { leave: 0, shift: gone, enter: gone }
+        : q === 'shift-first' ? { leave: slid, shift: 0, enter: slid }
+          : { leave: q.leave ?? 0, shift: q.shift ?? 0, enter: q.enter ?? 0 }
+    // Changes that come fast close the gaps, as they close the stagger.
+    return { leave: Math.max(0, t.leave) * pace, shift: Math.max(0, t.shift) * pace, enter: Math.max(0, t.enter) * pace }
+  }
 
   function style() {
     const { fontVariantNumeric, ...rest } = numericTextStyle(config().tabular !== false)
@@ -1408,6 +1691,13 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
         else g.key = `u${++unique}`
       }
     }
+    else if (morphs()) {
+      // The words take their keys from the letters they share with the words on the page.
+      const was = slots.filter(s => s.kind === 'text')
+      const now = glyphs.filter(g => g.kind === 'text')
+      const match = matchLetters(was.map(s => s.char), now.map(g => g.char))
+      now.forEach((g, i) => { g.key = match[i]! >= 0 ? was[match[i]!]!.key : `w${++unique}` })
+    }
     return parsed
   }
   /**
@@ -1415,7 +1705,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
    * places: the text is laid out anew, as it stands.
    */
   function realign() {
-    const align = config().align
+    const align = alignment()
     if (align === aligned) return
     aligned = align
     if (!slots.length) return
@@ -1426,7 +1716,10 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
     settle(shown = read(shownText, shownDecimal))
   }
 
-  /** By place value, a different count of numbers ("Any" → "2:45–5:00") is another text altogether: every glyph rolls. */
+  /**
+   * By place value, a different count of numbers ("Any" → "2:45–5:00") is another text altogether:
+   * every digit rolls in anew, and with rolling letters every letter too.
+   */
   const regrouped = (from: ParsedNumericText, to: ParsedNumericText) => !config().align || config().align === 'place' ? from.numbers.length !== to.numbers.length : false
 
   /** Keeps an animation in the books until it is over; `then` runs if it ran to its end. */
@@ -1488,6 +1781,70 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       line.replaceChildren(...to.map(s => s.el))
     }
     slots = to
+    measureKerning(to)
+    kern(to)
+  }
+
+  const pair = (a: string, b: string) => `${a}\u0000${b}`
+
+  /**
+   * Measures how the font kerns the pairs of letters in `list` that are not known yet: all at once,
+   * each pair beside its two letters, out of sight in the figure itself, so the page's font
+   * settings all count. Reads the page; letters without a pair beside them cost nothing.
+   */
+  function measureKerning(list: ReadonlyArray<{ char: string, kind: NumericTextGlyphKind }>) {
+    const wanted: Array<[string, string]> = []
+    for (let i = 0; i + 1 < list.length; i++) {
+      const a = list[i]!
+      const b = list[i + 1]!
+      if (a.kind === 'text' && b.kind === 'text' && !kerning.has(pair(a.char, b.char))) wanted.push([a.char, b.char])
+    }
+    if (!wanted.length) return
+    if (kerns === undefined) kerns = getComputedStyle(root).fontKerning !== 'none'
+    if (!kerns) return
+    const ruler = document.createElement('span')
+    ruler.style.cssText = RULER_STYLE
+    ruler.setAttribute('aria-hidden', 'true')
+    for (const [a, b] of wanted) {
+      for (const text of [a + b, a, b]) {
+        // Each on its own, as the glyphs are: text is not shaped across them.
+        const piece = document.createElement('span')
+        piece.style.display = 'inline-block'
+        piece.textContent = text
+        ruler.append(piece)
+      }
+    }
+    root.append(ruler)
+    const pieces = ruler.children
+    const width = (i: number) => pieces[i]!.getBoundingClientRect().width
+    wanted.forEach(([a, b], i) => {
+      const k = width(i * 3) - width(i * 3 + 1) - width(i * 3 + 2)
+      kerning.set(pair(a, b), Math.abs(k) < 0.02 ? 0 : round(k))
+    })
+    ruler.remove()
+    if (kerning.size > 2000) kerning.clear()
+  }
+
+  /** Sets the kerning between neighbouring letters, as the right margin of the first. */
+  function kern(list: Slot[]) {
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i]!
+      const b = list[i + 1]
+      const k = kerns && b && a.kind === 'text' && b.kind === 'text' ? kerning.get(pair(a.char, b.char)) ?? 0 : 0
+      if (k !== a.kern) {
+        a.kern = k
+        a.el.style.marginRight = k ? `${k}px` : ''
+      }
+    }
+  }
+
+  /** The font may be another now (it has come in, or the figure's size changed): the letters are kerned anew. */
+  function rekern() {
+    kerns = undefined
+    kerning.clear()
+    if (!slots.some(s => s.kind === 'text')) return
+    measureKerning(slots)
+    kern(slots)
   }
 
   function changed(animated: boolean) {
@@ -1527,7 +1884,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
   function enter(slot: Slot, e: Effect, side: number, delay: number, p: Pace, start?: Look) {
     const r = st.rapid
     const from = start ?? far(e.enter, side, r ? mix(r.amount, 1, p) : 1, level, false)
-    if (e.origin) slot.glyph.style.transformOrigin = e.origin
+    if (e.inkOrigin) slot.glyph.style.transformOrigin = e.inkOrigin
     // A place that keeps changing rolls shorter, every part of it alike.
     const speed = r && e.duration > 0 ? mix(Math.min(r.duration, e.duration), e.duration, p) / e.duration : 1
     slot.from = from
@@ -1539,7 +1896,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
   function leave(item: Leaving, list: Leaving[], el: HTMLElement, from: Look, e: Effect, side: number, delay: number, p: Pace) {
     const r = st.rapid
     const to = far(e.leave, side, r ? mix(r.amount, 1, p) : 1, level, true)
-    if (e.origin) el.style.transformOrigin = e.origin
+    if (e.inkOrigin) el.style.transformOrigin = e.inkOrigin
     const speed = r && e.leaveDuration > 0 ? mix(Math.min(r.leaveDuration, e.leaveDuration), e.leaveDuration, p) / e.leaveDuration : 1
     const runs = roll(el, from, to, e.perspective, e.going, { duration: e.leaveDuration, easing: e.leaveCurve }, speed, delay, 'both')
     item.anims = runs.map(run => run.anim)
@@ -1552,13 +1909,13 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
     }))
   }
 
-  /** Lets a place glide to where it belongs now, from `dx` away. */
-  function slide(slot: Slot, dx: number, timing: Timing) {
-    const anim = play(slot.el, [{ transform: `translateX(${dx}px)` }, { transform: 'none' }], { duration: timing.duration, easing: timing.easing, composite: 'add' })
-    slot.slides.push(anim)
+  /** Lets a place glide to where it belongs now, from `dx` away, once `delay` is over: until then it stays where it was. */
+  function slide(slot: Slot, dx: number, timing: Timing, delay: number) {
+    const anim = play(slot.el, [{ transform: `translateX(${dx}px)` }, { transform: 'none' }], { duration: timing.duration, easing: timing.easing, delay, fill: 'backwards', composite: 'add' })
+    slot.slides.push({ anim, by: dx })
     track(anim)
     const over = () => {
-      const i = slot.slides.indexOf(anim)
+      const i = slot.slides.findIndex(s => s.anim === anim)
       if (i >= 0) slot.slides.splice(i, 1)
     }
     anim.finished.then(over, over)
@@ -1569,7 +1926,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       for (const item of slot.leaving) {
         item.shift += dx
         offset(item)
-        item.against.push({ anim: track(play(item.el, [{ translate: `${-dx}px 0px` }, { translate: '0px 0px' }], { duration: timing.duration, easing: timing.easing, composite: 'add' })), by: -dx })
+        item.against.push({ anim: track(play(item.el, [{ translate: `${-dx}px 0px` }, { translate: '0px 0px' }], { duration: timing.duration, easing: timing.easing, delay, fill: 'backwards', composite: 'add' })), by: -dx })
       }
     }
   }
@@ -1580,7 +1937,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
    * (worked out from how far each glide has come), so they stay where they are seen.
    */
   function unslide(slot: Slot) {
-    for (const anim of slot.slides) anim.cancel()
+    for (const { anim } of slot.slides) anim.cancel()
     slot.slides.length = 0
     for (const item of slot.leaving) {
       if (!item.against.length) continue
@@ -1592,6 +1949,72 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       item.against.length = 0
       offset(item)
     }
+  }
+
+  /** How far a place still has to glide in the slides it is on (worked out from their own clocks). */
+  function remaining(slot: Slot) {
+    let rest = 0
+    for (const { anim, by } of slot.slides) {
+      const progress = anim.effect?.getComputedTiming().progress
+      rest += by * (1 - (typeof progress === 'number' ? progress : 1))
+    }
+    return rest
+  }
+
+  /**
+   * Stops a place where the page lays it out now, for places that do not travel. What is leaving
+   * it goes along (`stay` null), or stays where it was seen: `stay` px from the middle of the place
+   * there, and as far as the place still had to glide.
+   */
+  function hold(slot: Slot, stay: number | null) {
+    const rest = stay === null ? 0 : remaining(slot)
+    unslide(slot)
+    if (stay !== null) {
+      for (const item of slot.leaving) {
+        item.shift += stay + rest
+        offset(item)
+      }
+    }
+    slot.dx = slot.dmid = 0
+  }
+
+  /**
+   * `shift: 'replace'`: a glyph that would travel does not. It leaves where it stood and comes in
+   * anew where its place is now, as a glyph that changed would.
+   */
+  function replace(slot: Slot, e: Effect, side: number, leaveDelay: number, enterDelay: number, p: Pace) {
+    const from = lookNow(slot)
+    for (const run of slot.rolling) run.anim.cancel()
+    slot.rolling = []
+    hurry(slot.leaving, st.hurry)
+    const old = slot.glyph
+    old.className = 'nt-glyph nt-leaving'
+    old.style.cssText = LEAVING_STYLE
+    const fresh = glyphEl(slot.char)
+    slot.el.append(fresh)
+    slot.glyph = fresh
+    const item: Leaving = { el: old, anims: [], shift: 0, against: [] }
+    slot.leaving.push(item)
+    hold(slot, slot.dmid)
+    trim(slot.leaving, level > 1 ? st.maxLeaving : 1)
+    if (slot.leaving.includes(item)) leave(item, slot.leaving, old, from, e, side, leaveDelay, p)
+    enter(slot, e, side, enterDelay, p)
+  }
+
+  /** Which edge of the figure holds still while its width eases: as set, or as the line it stands in is aligned. */
+  function anchorOf(): 'left' | 'right' | 'center' {
+    const a = st.anchor
+    if (a === 'left' || a === 'right' || a === 'center') return a
+    const style = getComputedStyle(root)
+    let edge: string = a
+    if (a === 'auto') {
+      const align = style.textAlign
+      if (align.includes('center')) return 'center'
+      if (align.includes('right')) return 'right'
+      if (align.includes('left')) return 'left'
+      edge = align === 'end' ? 'end' : 'start'
+    }
+    return (edge === 'end') !== (style.direction === 'rtl') ? 'right' : 'left'
   }
 
   const job: Job = {
@@ -1623,6 +2046,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       lastChange = now
       if (!(visible || st.offscreen) || !root.isConnected) {
         mode = AT_ONCE
+        measureKerning(parsed.glyphs)
         return
       }
 
@@ -1631,7 +2055,11 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       swaps = []
       added = []
       gone = []
-      if (regroup) byKey.clear()
+      if (regroup) {
+        // Morphing, the words go on; only the digits are new.
+        if (morphs()) for (const slot of slots) slot.kind !== 'text' && byKey.get(slot.key) === slot && byKey.delete(slot.key)
+        else byKey.clear()
+      }
       // Places are counted from the right, where a number's ones are.
       const glyphs = parsed.glyphs
       const count = glyphs.length
@@ -1663,7 +2091,11 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       // A place that changes while it is still gliding stops where the page lays it out, and its
       // old glyph is to stay where it is seen: that takes measuring, like places that come and go.
       const midSlide = st.inPlace && swaps.some(s => s.slot.slides.length > 0)
-      mode = added.length || gone.length || midSlide ? PLACES : SWAPS
+      // A letter that changes changes the kerning beside it too: that is measured as well.
+      const letters = swaps.some(s => s.kind === 'text' || s.slot.kind === 'text')
+      mode = added.length || gone.length || midSlide || letters ? PLACES : SWAPS
+      // The pairs of letters the new text has, kerned as the font kerns them.
+      if (mode === PLACES) measureKerning(parsed.glyphs)
       // Digits of one width changing among themselves move nothing: there is nothing to measure.
       trusted = mode === SWAPS && steady && swaps.every(s => isDigit(s.was) && isDigit(s.char))
       reads = mode === PLACES || (level > 0 && !trusted && !!(st.slide || st.width))
@@ -1707,7 +2139,11 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
         if (st.carry && slot.rolling.length && s.from.opacity < CARRY_BELOW) s.carry = true
       }
       for (const g of gone) g.from = lookNow(g.slot)
-      if (st.quality === 'auto') touch(now + (dir > 0 ? st.up : st.down).duration + st.stagger.max)
+      leaves = gone.length > 0 || swaps.some(s => !s.quick)
+      phase = phasesOf(dir > 0 ? st.up : st.down)
+      widthMoves = false
+      if (reads && st.width && level > 0) edge = anchorOf()
+      if (st.quality === 'auto') touch(now + (dir > 0 ? st.up : st.down).duration + st.stagger.max + Math.max(phase.leave, phase.shift, phase.enter))
     },
     mutate() {
       if (!mode) return
@@ -1780,8 +2216,10 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
         if (at === slot.el) at = at.nextSibling
         else line.insertBefore(slot.el, at)
       }
-      trim(fading, MAX_GONE)
+      // Of those still fading from changes before, only the newest stay; all of this one's do.
+      trim(fading, Math.max(MAX_GONE, gone.length))
       slots = order
+      kern(slots)
     },
     size() {
       if (mode === PLACES) {
@@ -1826,7 +2264,12 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       const dw = widthBefore - widthAfter
       lineWidth = mode === PLACES ? widthAfter : lineWidth - dw
       if (st.width && level > 0 && Math.abs(dw) > 0.1) {
-        track(play(root, [{ marginRight: `${dw}px` }, { marginRight: '0px' }], { duration: st.width.duration, easing: st.width.easing, composite: 'add' }))
+        // Held on the side away from the edge that stays: what stands on that side glides along.
+        const sides = edge === 'right' ? ['marginLeft'] : edge === 'center' ? ['marginLeft', 'marginRight'] : ['marginRight']
+        const by = edge === 'center' ? dw / 2 : dw
+        const at = (px: number): Keyframe => Object.fromEntries(sides.map(side => [side, `${px}px`]))
+        track(play(root, [at(by), at(0)], { duration: st.width.duration, easing: st.width.easing, delay: phase.shift, fill: 'backwards', composite: 'add' }))
+        widthMoves = true
       }
     },
     place() {
@@ -1860,24 +2303,75 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       }
       const sideOf = (e: Effect) => (e.direction === 'up' ? 1 : e.direction === 'down' ? -1 : e.direction === 'reverse' ? -dir : dir)
 
+      // Glyphs that stayed but whose place shifted: they glide, jump or come in anew (`shift`).
+      const changedSlots = new Set<Slot>([...swaps.map(c => c.slot), ...added.map(c => c.slot)])
+      const shiftOf = (slot: Slot, index: number, was: string): NumericTextShift => {
+        const by = -slot.dx
+        const given = typeof st.shift === 'function'
+          ? st.shift({ key: slot.key, kind: slot.kind, char: slot.char, was, index, place: count - 1 - index, count, by, text: shownText, previous: previousText }) ?? 'slide'
+          : st.shift
+        return given === 'slide' && !st.slide ? 'jump' : given
+      }
+      const moved = (slot: Slot) => Math.abs(slot.dx) > 0.1 || Math.abs(slot.dmid) > 0.1
+      const replaced: Array<{ slot: Slot, place: number, index: number }> = []
+      slots.forEach((slot, index) => {
+        if (changedSlots.has(slot) || !moved(slot)) return
+        const how = shiftOf(slot, index, slot.char)
+        if (how === 'replace') replaced.push({ slot, place: count - 1 - index, index })
+        // At its new place at once; what leaves it in place stays where it was.
+        else if (how === 'jump') hold(slot, st.inPlace ? slot.dx : null)
+      })
+      const swapShift = new Map<Swap, NumericTextShift>()
+      for (const c of swaps) if (!c.quick) swapShift.set(c, moved(c.slot) ? shiftOf(c.slot, c.index, c.was) : 'slide')
+
       // The changed places start one after another; a long change staggers less per place, and
       // the stagger fades out as the pace quickens: a fast drag shows each value whole, at once.
       // Where a glyph is in the row is counted the way the glyphs are matched, so that one which
       // goes and one which comes share a count: from the right by place value, from the left when
-      // the texts are matched from their start (the old text may be longer or shorter).
-      let step = 0
-      let wait: Map<number, number> | undefined
-      const fromStart = st.fromStart
-      if (level > 0 && st.stagger.each > 0 && swaps.length + added.length + gone.length > 1) {
-        const places = [...new Set([...swaps.filter(s => !s.quick), ...added, ...gone].map(c => (fromStart ? -c.index : c.place)))].sort((a, b) => a - b)
-        if (places.length > 1) {
+      // the texts are matched from their start (the old text may be longer or shorter). Or the page
+      // ranks them, glyph by glyph.
+      type Change = { slot: Slot, place: number, index: number }
+      const glyphOf = new Map<Change, NumericTextGlyphChange>()
+      const describe = (c: Change, type: NumericTextGlyphChange['type'], from: string, to: string, p: Pace) => {
+        glyphOf.set(c, { type, key: c.slot.key, kind: c.slot.kind, from, to, index: c.index, place: c.place, count, direction: dir, pace: p, text: shownText, previous: previousText })
+      }
+      for (const c of swaps) if (!c.quick) describe(c, 'swap', c.was, c.char, c.pace)
+      for (const c of added) describe(c, 'enter', '', c.slot.char, pace)
+      for (const c of gone) describe(c, 'leave', c.was, '', pace)
+      for (const c of replaced) describe(c, 'replace', c.slot.char, c.slot.char, pace)
+      let delayOf = (_: Change) => 0
+      const from = st.stagger.from
+      if (level > 0 && st.stagger.each > 0 && glyphOf.size > 1) {
+        const ranked = typeof from === 'function'
+        const rankOf = (c: Change) => {
+          if (!ranked) return st.fromStart ? -c.index : c.place
+          const rank = from(glyphOf.get(c)!)
+          return Number.isFinite(rank) ? rank : 0
+        }
+        const ranks = new Map<Change, number>()
+        for (const c of glyphOf.keys()) ranks.set(c, rankOf(c))
+        const order = [...new Set(ranks.values())].sort((a, b) => a - b)
+        if (order.length > 1) {
           // Values that come faster than the stagger spreads: it spreads over half the time between
           // them, so every place has begun to change before the next value comes.
-          step = Math.min(st.stagger.each, st.stagger.max / (places.length - 1), lastGap / 2 / (places.length - 1)) * pace
-          wait = waits(places, st.stagger.from)
+          const step = Math.min(st.stagger.each, st.stagger.max / (order.length - 1), lastGap / 2 / (order.length - 1)) * pace
+          const named = from === 'left' ? 'start' : from === 'right' ? 'end' : from
+          const wait = typeof named === 'function' ? new Map(order.map((rank, i) => [rank, i])) : waits(order, named)
+          delayOf = c => (wait.get(ranks.get(c)!) ?? 0) * step
         }
       }
-      const delayOf = (c: { place: number, index: number }) => (wait ? (wait.get(fromStart ? -c.index : c.place) ?? 0) * step : 0)
+
+      // The glyphs shift first: the rest waits for that, if anything shifts at all.
+      if (st.sequence === 'shift-first' && !widthMoves) {
+        const swapOf = new Map(swaps.map(c => [c.slot, c]))
+        const glides = !!st.slide && slots.some((slot) => {
+          if (Math.abs(slot.dx) <= 0.1 && Math.abs(slot.dmid - slot.dx) <= 0.1) return false
+          if (replaced.some(r => r.slot === slot)) return false
+          const swap = swapOf.get(slot)
+          return !swap || (!st.inPlace && swapShift.get(swap) === 'slide')
+        })
+        if (!glides) phase.leave = phase.enter = 0
+      }
 
       for (const s of swaps) {
         if (s.quick) continue
@@ -1890,23 +2384,46 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
         }
         const delay = delayOf(s) + e.delay
         const side = sideOf(e)
-        if (st.inPlace) {
+        const how = swapShift.get(s) ?? 'slide'
+        if (st.inPlace || how === 'replace') {
           // Its place jumps to where the new glyph will stand; what is leaving it is put back
           // where it stood, and stays there.
-          if (Math.abs(slot.dmid) > 0.1) {
-            for (const item of slot.leaving) {
-              item.shift += slot.dmid
-              offset(item)
+          if (st.inPlace) {
+            if (Math.abs(slot.dmid) > 0.1) {
+              for (const item of slot.leaving) {
+                item.shift += slot.dmid
+                offset(item)
+              }
             }
+            slot.dx = 0
           }
-          slot.dx = 0
+          else {
+            hold(slot, slot.dmid)
+          }
         }
-        if (old && slot.leaving.includes(old)) leave(old, slot.leaving, old.el, s.from, e, side, delay, s.pace)
-        enter(slot, e, side, delay, s.pace, s.carry ? carried(s.from, e, side) : undefined)
+        else if (how === 'jump') {
+          hold(slot, null)
+        }
+        if (old && slot.leaving.includes(old)) leave(old, slot.leaving, old.el, s.from, e, side, delay + phase.leave, s.pace)
+        enter(slot, e, side, delay + phase.enter, s.pace, s.carry ? carried(s.from, e, side) : undefined)
+        // The place took the width of its new glyph, and what leaves it sits over the middle of
+        // that: it glides there from the middle of the place as it was, along with the place.
+        const off = slot.dmid - slot.dx
+        if (!st.inPlace && how === 'slide' && st.slide && Math.abs(off) > 0.1) {
+          for (const item of slot.leaving) {
+            const glide = play(item.el, [{ translate: `${off}px 0px` }, { translate: '0px 0px' }], { duration: st.slide.duration, easing: st.slide.easing, delay: phase.shift, fill: 'backwards', composite: 'add' })
+            item.against.push({ anim: track(glide), by: off })
+          }
+        }
+      }
+      for (const r of replaced) {
+        const e = effectFor('replace', r.slot, r.slot.char, r.slot.char, r.index, r.place, pace)
+        if (e.duration <= 0) hold(r.slot, null)
+        else replace(r.slot, e, sideOf(e), delayOf(r) + e.delay + phase.leave, delayOf(r) + e.delay + phase.enter, pace)
       }
       for (const a of added) {
         const e = effectFor('enter', a.slot, '', a.slot.char, a.index, a.place, pace)
-        if (e.duration > 0) enter(a.slot, e, sideOf(e), delayOf(a) + e.delay, pace)
+        if (e.duration > 0) enter(a.slot, e, sideOf(e), delayOf(a) + e.delay + phase.enter, pace)
       }
       for (const g of gone) {
         const item = g.item!
@@ -1918,11 +2435,11 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
         el.style.top = `${g.rect!.top - topBefore}px`
         const e = effectFor('leave', g.slot, g.was, '', g.index, g.place, pace)
         if (e.duration <= 0) drop(fading, item)
-        else leave(item, fading, g.slot.glyph, g.from, e, sideOf(e), delayOf(g) + e.delay, pace)
+        else leave(item, fading, g.slot.glyph, g.from, e, sideOf(e), delayOf(g) + e.delay + phase.leave, pace)
       }
       if (shifted) {
         for (const slot of slots) {
-          if (st.slide && Math.abs(slot.dx) > 0.1) slide(slot, slot.dx, st.slide)
+          if (st.slide && Math.abs(slot.dx) > 0.1) slide(slot, slot.dx, st.slide, phase.shift)
           slot.dx = slot.dmid = 0
         }
         shifted = false
@@ -1971,7 +2488,10 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
     lineWidth = width
     steady = false
     for (const slot of slots) slot.width = NaN
+    if (kerns !== undefined) rekern()
   })
+  const kernRef = typeof WeakRef === 'function' ? new WeakRef(rekern) : undefined
+  if (kernRef) kerners.add(kernRef)
 
   return {
     show(content, { value, animate } = {}) {
@@ -1998,6 +2518,8 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       if ('tabular' in options && options.tabular !== own.tabular) steady = false
       own = { ...own, ...options }
       merged = undefined
+      kerns = undefined
+      kerning.clear()
       style()
       realign()
     },
@@ -2014,6 +2536,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       queue.delete(job)
       next = null
       unobserve(root)
+      if (kernRef) kerners.delete(kernRef)
     },
   }
 }

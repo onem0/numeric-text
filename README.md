@@ -9,8 +9,9 @@ SwiftUI's `numericText` content transition, for the web. When a number changes, 
 - Made for sliders and live counters: changes land at most once a frame, and a digit that keeps changing rolls shorter and softer instead of piling up
 - Made for slow devices too: it times its own frames and drops the blur, then more, when a device falls behind ([Slow devices](#slow-devices))
 - Every part of the roll can be set: presets, distances, turns, blur, timing, spring, per direction or per digit ([Effects](#effects))
+- And every part of the movement: what glides sideways, jumps or is replaced instead, which edge holds still, and in what order things go ([Movement](#movement))
 - One set of options makes it change exactly like SwiftUI's own, measured from a recording ([Like SwiftUI](#like-swiftui))
-- Takes any text, not only numbers (`"Track 3 of 12 · 2:45"`, `"−12.5 dB"`)
+- Takes any text, not only numbers (`"Track 3 of 12 · 2:45"`, `"−12.5 dB"`, `"Day pass"`): digits roll by place value and words morph, set with the font's own kerning ([Text](#text))
 - Respects `prefers-reduced-motion`; screen readers get the plain text
 
 ## Install
@@ -51,14 +52,18 @@ It returns:
 | `tabular` | `true` | Sets `font-variant-numeric: tabular-nums` on the element, so digits roll in place. |
 | `effect` | `"default"` | How a glyph rolls: a preset's name or an effect of your own. See [Effects](#effects). |
 | `quality` | `"auto"` | How much of the roll is drawn: `"auto"`, `"high"`, `"medium"` or `"low"`. See [Slow devices](#slow-devices). |
-| `stagger` | `40` | The delay in ms from one changed place to the next. `false` for none, or `{ each, max, from }`: `max` (200) caps the whole stagger, `from` is where it starts: `"end"` (the last place, the default), `"start"`, `"center"`, `"edges"` or `"random"`. |
+| `stagger` | `40` | The delay in ms from one changed place to the next. `false` for none, or `{ each, max, from }`: `max` (200) caps the whole stagger, `from` is where it starts: `"end"` (the last place, the default), `"start"`, `"left"`, `"right"`, `"center"`, `"edges"`, `"random"`, or a function that ranks the glyphs. See [Movement](#movement). |
 | `rapid` | `true` | A place that changes again and again rolls shorter and only part of the way. `false` gives every change the whole roll. Or set it: `{ gap: 80, calmGap: 450, span: 4, duration: 220, leaveDuration: 110, amount: 0.5, maxLeaving: 2 }`. |
 | `roll` | `"changed"` | `"all"` rolls every glyph on every change. |
+| `letters` | `"morph"` | How the words around the numbers change. `"morph"`: letters the old and the new text share glide to their new place, the others come and go, and a word that has little in common with the one before is swapped whole. `"roll"`: every letter rolls in its place, like a digit. See [Text](#text). |
 | `align` | `"place"` | Which glyph of the new text takes the place of which of the old. `"place"` goes by place value: ones stay ones. `"start"` counts from the first character, `"end"` from the last. With these three, a glyph that is the same in its place holds still. `"edges"` keeps only what the two texts share at their start and at their end, and rolls everything between anew, glyph for glyph from the left. |
 | `leaveInPlace` | `false` | When the text gets wider or narrower: `true` lets a glyph that leaves stay where it stood while its successor comes in where it will stand. By default both slide there together. |
 | `interrupt` | `"leave"` | What a glyph still coming in does when the next change reaches its place. `"leave"`: it leaves from where it is, and the new one comes in from the far end. `"carry"`: it takes the new character where it is, softens again and keeps coming in, as SwiftUI's do, so a figure changing fast stays as present as SwiftUI's. |
 | `slide` | `true` | The other glyphs glide to their new places. `false` lets them jump, `{ duration, easing, bounce }` sets how. |
+| `shift` | `"slide"` | What a glyph does when its place on the line shifts: `"slide"` glides there, `"jump"` is there at once, `"replace"` does not travel: it leaves where it stood and comes in anew where it belongs (101 → 1: the 1 on the right goes, a 1 comes in on the left). Or a function, glyph by glyph. See [Movement](#movement). |
 | `width` | `true` | The figure's width follows, so what stands beside it glides along. `false` lets it jump, `{ duration, easing, bounce }` sets how. |
+| `anchor` | `"auto"` | Which edge of the figure holds still while it gets wider or narrower: `"start"` (what stands after it glides along), `"end"` (what stands before it does), `"center"`, `"left"` or `"right"`. `"auto"` follows the `text-align` of its line, so a right-aligned figure keeps its right edge. |
+| `sequence` | `"together"` | The order of the parts of a change: the old glyphs going, the others shifting, the new ones coming. `"together"`, `"leave-first"`, `"shift-first"`, or `{ leave, shift, enter }` in ms. See [Movement](#movement). |
 | `hurry` | `3` | How much faster glyphs already leaving go once another follows them. |
 | `maxLeaving` | `4` | How many glyphs a place lets leave at once. |
 | `interval` | `10` | The least time in ms between two changes shown. |
@@ -69,6 +74,60 @@ It returns:
 | `onRest` | | Called when everything has come to rest again. |
 
 `setNumericTextDefaults(options)` sets options for every figure on the page. A figure's own options come on top.
+
+## Movement
+
+A change does three things: glyphs that went leave, glyphs that came enter, and the ones that stayed may have to move sideways, because the text around them got wider or narrower. Every part of that can be set.
+
+**Which glyph becomes which.** `align` matches by place value (`"place"`, the default: ones stay ones), from the start, from the end, or by what the two texts share at their edges (`"edges"`, SwiftUI's way). `letters` says whether words morph or roll. Matched glyphs whose character is the same hold still; the others roll.
+
+**How a glyph changes.** The `effect` says how it rolls. `leaveInPlace` lets a leaving glyph stay where it stood instead of moving with its place, `interrupt` what happens when the next change catches a glyph still coming in, and `roll: 'all'` rolls every glyph on every change, changed or not.
+
+**How a glyph moves sideways.** `shift` says what a glyph does when its place shifts:
+
+```js
+createNumericText(el, { shift: 'slide' })   // glides there (the default; `slide` sets how)
+createNumericText(el, { shift: 'jump' })    // is there at once
+createNumericText(el, { shift: 'replace' }) // does not travel: leaves, and comes in anew where it belongs
+createNumericText(el, {
+  // or glyph by glyph: what a glyph is, where it stands, and how far it would travel (px)
+  shift: glyph => (Math.abs(glyph.by) > 40 ? 'replace' : 'slide'),
+})
+```
+
+The function gets `{ key, kind, char, was, index, place, count, by, text, previous }` and may return nothing for `"slide"`.
+
+**Which edge holds still.** When the figure gets wider or narrower, one edge stays where it was and the rest eases along: `anchor: 'start'` keeps the start, and the text after the figure glides; `'end'` keeps the end, and the text before it glides; `'center'` keeps the middle. Left on `"auto"`, it follows the `text-align` of the figure's line. In a right-aligned column, 101 → 1 then leaves the 1 where it was, and only the text before the figure glides. In a flex row, set it: `text-align` does not say where a flex item stands.
+
+**In what order.** `sequence` orders the three parts:
+
+```js
+createNumericText(el, { sequence: 'together' })    // all at once (the default)
+createNumericText(el, { sequence: 'leave-first' }) // the old glyphs go, then the others shift and the new ones come
+createNumericText(el, { sequence: 'shift-first' }) // the glyphs shift, then the old ones go and the new ones come
+createNumericText(el, { sequence: { leave: 0, shift: 150, enter: 300 } }) // when each starts, in ms
+```
+
+A part that follows another starts once that one is nearly over, so the figure is never empty in between. Within each part, `stagger` orders the glyphs: from the last place (`"end"`, the default), the first, the left, the right, the middle out, the edges in, at random, or by a function that ranks them (lower goes first, equal ranks start together):
+
+```js
+createNumericText(el, {
+  stagger: { each: 60, from: glyph => (glyph.kind === 'text' ? 1 : 0) }, // the digits, then the words
+})
+```
+
+Changes that come fast close every gap, so a slider never queues up.
+
+Some combinations:
+
+| | |
+|---|---|
+| 101 → 1 without the 1 travelling | `shift: 'replace'`, or a right-aligned figure |
+| Nothing glides sideways, not even the text beside it | `shift: 'jump', width: false` |
+| No glyph travels, up or sideways: they only fade | `effect: 'fade', shift: 'replace'` |
+| Every glyph replaced on every change | `roll: 'all', shift: 'replace'` |
+| Old out, then new in | `sequence: 'leave-first'` |
+| Left to right, like reading | `stagger: { from: 'left' }` |
 
 ## Effects
 
@@ -175,6 +234,22 @@ The glyphs can be styled too. Every place is a span with the class `nt-slot` and
 .price .nt-fraction { font-size: 0.6em; }
 ```
 
+## Text
+
+Numbers are found in any text and their digits roll by place value. The words around them morph:
+
+```js
+const pass = createNumericText(el)
+pass.show('Day pass')
+pass.show('Season pass') // " pass" glides over, "Season" comes in where "Day" goes
+pass.show('Membership')  // little in common: the word is swapped whole
+```
+
+- Whole words that stay are matched first, then the letters of what changed. What a changed word starts and ends with stays (`"Tagesticket"` → `"Tageskarte"` keeps `Tages`), and the rest is matched letter by letter only where nearly all of it is alike. Where the two have less than two fifths in common, the word is swapped whole, so one word becoming another is not torn apart.
+- Letters are kerned the way the font kerns them as plain text, measured in the figure itself with all its font settings. A word in a figure is as wide as the same word outside it.
+- A letter with its accents and an emoji with everything it is made of are one glyph. Words in scripts whose letters join or run right to left (Arabic, Hebrew, Devanagari, Thai and others) are one glyph each, so they keep their shapes and their order.
+- `letters: 'roll'` rolls every letter in its place instead, keyed like the digits.
+
 ## Like SwiftUI
 
 The default roll is in the spirit of SwiftUI's `.contentTransition(.numericText())`. `numericTextSwiftUI` is the set of options that does what SwiftUI itself does, measured frame by frame from a recording of it:
@@ -256,6 +331,7 @@ The component renders plain text on the server. Pass `locale` there, so server a
 - The element becomes `display: inline-block` with `white-space: pre`. Style the font, size and colour as usual.
 - The effect looks best with tabular figures. If the font has none, digits of different widths still roll, and their neighbours slide.
 - A roll leaves the line for a moment, by about 0.6em with the default effect and by more with `slot`. A parent with `overflow: hidden` needs that much room, or it clips the roll.
+- Every glyph keeps 0.4em of room above and below its ink and 0.2em to the sides, as padding given back by a negative margin, so it takes no more space than before. Safari cuts a blur at the edge of the element it is on, and without that room the tops of the digits of a tightly set figure (`line-height: 0.9`) would be cut flat while they blur. An `origin` of your own is still measured on the glyph itself.
 - The glyphs sit inside an `aria-hidden` line; the plain text sits beside it for assistive technology.
 - Browsers: anything with the Web Animations API. Where CSS `linear()` easing is missing, a cubic-bezier curve stands in for the spring.
 - Digits are the ASCII digits 0–9.

@@ -59,6 +59,22 @@ test('text without numbers is keyed in order', () => {
   assert.deepEqual(parseNumericText('').glyphs, [])
 })
 
+test('a letter with its accents and an emoji with all its parts are one glyph', () => {
+  const chars = text => parseNumericText(text).glyphs.map(g => g.char)
+  assert.deepEqual(chars('Café 3'), ['C', 'a', 'f', 'é', ' ', '3'])
+  assert.deepEqual(chars('👨‍👩‍👧 2'), ['👨‍👩‍👧', ' ', '2'])
+  assert.deepEqual(chars('🇩🇪1'), ['🇩🇪', '1'])
+})
+
+test('words of scripts that join or run right to left stay whole', () => {
+  const chars = text => parseNumericText(text).glyphs.map(g => g.char)
+  assert.deepEqual(chars('مرحبا بالعالم 12'), ['مرحبا', ' ', 'بالعالم', ' ', '1', '2'])
+  assert.deepEqual(chars('שלום 5'), ['שלום', ' ', '5'])
+  assert.deepEqual(chars('नमस्ते 4'), ['नमस्ते', ' ', '4'])
+  // Latin text around them is still taken letter by letter.
+  assert.deepEqual(chars('ab שלום'), ['a', 'b', ' ', 'שלום'])
+})
+
 test('locales give their decimal mark', () => {
   assert.equal(decimalMark('de'), ',')
   assert.equal(decimalMark('en'), '.')
