@@ -99,7 +99,7 @@
     <section class="tune" aria-labelledby="tune">
       <div class="tune-words">
         <h2 id="tune">Make it roll your way</h2>
-        <p>Every part of the roll can be set: how far a digit travels, how soft it gets, how long it takes, how it springs, how the digits move sideways and in what order. Start from a preset and change what you like. <code>swiftui</code> is SwiftUI's own roll, measured from a recording of it.</p>
+        <p>Every part of the roll can be set: how far a digit travels, how soft it gets, how long it takes, how it springs, which digits roll, how they move sideways and in what order. Start from a preset and change what you like. <code>swiftui</code> is SwiftUI's own roll, measured from a recording of it.</p>
 
         <div class="segments" id="presets" role="group" aria-label="Preset">
           <button type="button" data-preset="default" aria-pressed="true">default</button>
@@ -152,6 +152,32 @@
             <label for="dial-stagger">Stagger</label>
             <span class="value" id="out-stagger" aria-hidden="true">40 ms</span>
             <input class="slider" id="dial-stagger" type="range" min="0" max="200" step="5" value="40">
+          </div>
+        </div>
+
+        <div class="moves">
+          <p class="moves-intro">Which digits roll: only those that changed, or the ones between them too. And whether a digit goes straight to its new one or counts its way there.</p>
+
+          <p class="field" id="roll-label">The places that roll</p>
+          <div class="segments" data-option="roll" role="group" aria-labelledby="roll-label">
+            <button type="button" data-value="changed" aria-pressed="true">changed</button>
+            <button type="button" data-value="span" aria-pressed="false">span</button>
+            <button type="button" data-value="number" aria-pressed="false">number</button>
+            <button type="button" data-value="all" aria-pressed="false">all</button>
+          </div>
+
+          <p class="field" id="continuous-label">On its way</p>
+          <div class="segments" data-option="continuous" role="group" aria-labelledby="continuous-label">
+            <button type="button" data-value="direct" aria-pressed="true">direct</button>
+            <button type="button" data-value="continuous" aria-pressed="false">continuous</button>
+          </div>
+
+          <p class="field" id="direction-label">The way it rolls</p>
+          <div class="segments" data-option="direction" role="group" aria-labelledby="direction-label">
+            <button type="button" data-value="auto" aria-pressed="true">auto</button>
+            <button type="button" data-value="digit" aria-pressed="false">digit</button>
+            <button type="button" data-value="up" aria-pressed="false">up</button>
+            <button type="button" data-value="down" aria-pressed="false">down</button>
           </div>
         </div>
 

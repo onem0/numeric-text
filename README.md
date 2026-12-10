@@ -9,7 +9,7 @@ SwiftUI's `numericText` content transition, for the web. When a number changes, 
 - Made for sliders and live counters: changes land at most once a frame, and a digit that keeps changing rolls shorter and softer instead of piling up
 - Made for slow devices too: it times its own frames and drops the blur, then more, when a device falls behind ([Slow devices](#slow-devices))
 - Every part of the roll can be set: presets, distances, turns, blur, timing, spring, per direction or per digit ([Effects](#effects))
-- And every part of the movement: what glides sideways, jumps or is replaced instead, which edge holds still, and in what order things go ([Movement](#movement))
+- And everything around it: which digits roll and whether they count their way like an odometer ([Rolling](#rolling)), what glides sideways, jumps or is replaced instead, which edge holds still, and in what order things go ([Movement](#movement))
 - One set of options makes it change exactly like SwiftUI's own, measured from a recording ([Like SwiftUI](#like-swiftui))
 - Takes any text, not only numbers (`"Track 3 of 12 · 2:45"`, `"−12.5 dB"`, `"Day pass"`): digits roll by place value and words morph, set with the font's own kerning ([Text](#text))
 - Respects `prefers-reduced-motion`; screen readers get the plain text
@@ -44,30 +44,65 @@ It returns:
 
 ## Options
 
+Every option has a default; set only what should differ. They are grouped by what they decide.
+
+**The text**
+
 | Option | Default | |
 |---|---|---|
 | `locale` | the nearest `lang` attribute | The locale the text is written in. It tells the decimal mark from the grouping marks, and formats numbers given to `show`. |
 | `decimal` | from the locale, else `.` | The decimal mark, when it should not come from the locale. |
 | `format` | | `Intl.NumberFormat` options for numbers given to `show`. |
 | `tabular` | `true` | Sets `font-variant-numeric: tabular-nums` on the element, so digits roll in place. |
-| `effect` | `"default"` | How a glyph rolls: a preset's name or an effect of your own. See [Effects](#effects). |
-| `quality` | `"auto"` | How much of the roll is drawn: `"auto"`, `"high"`, `"medium"` or `"low"`. See [Slow devices](#slow-devices). |
-| `stagger` | `40` | The delay in ms from one changed place to the next. `false` for none, or `{ each, max, from }`: `max` (200) caps the whole stagger, `from` is where it starts: `"end"` (the last place, the default), `"start"`, `"left"`, `"right"`, `"center"`, `"edges"`, `"random"`, or a function that ranks the glyphs. See [Movement](#movement). |
-| `rapid` | `true` | A place that changes again and again rolls shorter and only part of the way. `false` gives every change the whole roll. Or set it: `{ gap: 80, calmGap: 450, span: 4, duration: 220, leaveDuration: 110, amount: 0.5, maxLeaving: 2 }`. |
-| `roll` | `"changed"` | `"all"` rolls every glyph on every change. |
-| `letters` | `"morph"` | How the words around the numbers change. `"morph"`: letters the old and the new text share glide to their new place, the others come and go, and a word that has little in common with the one before is swapped whole. `"roll"`: every letter rolls in its place, like a digit. See [Text](#text). |
+
+**Which glyph becomes which, and which roll**
+
+| Option | Default | |
+|---|---|---|
 | `align` | `"place"` | Which glyph of the new text takes the place of which of the old. `"place"` goes by place value: ones stay ones. `"start"` counts from the first character, `"end"` from the last. With these three, a glyph that is the same in its place holds still. `"edges"` keeps only what the two texts share at their start and at their end, and rolls everything between anew, glyph for glyph from the left. |
+| `letters` | `"morph"` | How the words around the numbers change. `"morph"`: letters the old and the new text share glide to their new place, the others come and go, and a word that has little in common with the one before is swapped whole. `"roll"`: every letter rolls in its place, like a digit. See [Text](#text). |
+| `roll` | `"changed"` | Which glyphs roll. `"changed"`: those whose character changed. `"span"`: in each number, also every glyph between the first and the last that changed, so 2001 → 1000 rolls the zeros too. `"number"`: every glyph of a number in which anything changed. `"all"`: every glyph, on every change. Or a function, asked for each glyph that stayed the same: `true` rolls it. See [Rolling](#rolling). |
+
+**How a glyph rolls**
+
+| Option | Default | |
+|---|---|---|
+| `effect` | `"default"` | How a glyph rolls: a preset's name or an effect of your own, with its distances, turns, blur, timing, spring and direction (`"digit"` rolls each digit the way its own digit went). See [Effects](#effects). |
+| `continuous` | `false` | Digits count their way, like an odometer: 2 → 5 shows 3 and 4 on the way, and a digit that rolls though it stays the same turns once round. `true`, or `{ passes, each }`: the most digits a place shows on its way (9) and how long each is seen (55 ms). See [Rolling](#rolling). |
 | `leaveInPlace` | `false` | When the text gets wider or narrower: `true` lets a glyph that leaves stay where it stood while its successor comes in where it will stand. By default both slide there together. |
 | `interrupt` | `"leave"` | What a glyph still coming in does when the next change reaches its place. `"leave"`: it leaves from where it is, and the new one comes in from the far end. `"carry"`: it takes the new character where it is, softens again and keeps coming in, as SwiftUI's do, so a figure changing fast stays as present as SwiftUI's. |
-| `slide` | `true` | The other glyphs glide to their new places. `false` lets them jump, `{ duration, easing, bounce }` sets how. |
+
+**How glyphs move sideways**
+
+| Option | Default | |
+|---|---|---|
 | `shift` | `"slide"` | What a glyph does when its place on the line shifts: `"slide"` glides there, `"jump"` is there at once, `"replace"` does not travel: it leaves where it stood and comes in anew where it belongs (101 → 1: the 1 on the right goes, a 1 comes in on the left). Or a function, glyph by glyph. See [Movement](#movement). |
+| `slide` | `true` | How glyphs glide to their new places: `{ duration, easing, bounce }`. `false` lets them jump. |
 | `width` | `true` | The figure's width follows, so what stands beside it glides along. `false` lets it jump, `{ duration, easing, bounce }` sets how. |
 | `anchor` | `"auto"` | Which edge of the figure holds still while it gets wider or narrower: `"start"` (what stands after it glides along), `"end"` (what stands before it does), `"center"`, `"left"` or `"right"`. `"auto"` follows the `text-align` of its line, so a right-aligned figure keeps its right edge. |
+
+**In what order**
+
+| Option | Default | |
+|---|---|---|
 | `sequence` | `"together"` | The order of the parts of a change: the old glyphs going, the others shifting, the new ones coming. `"together"`, `"leave-first"`, `"shift-first"`, or `{ leave, shift, enter }` in ms. See [Movement](#movement). |
+| `stagger` | `40` | The delay in ms from one changed place to the next. `false` for none, or `{ each, max, from }`: `max` (200) caps the whole stagger, `from` is where it starts: `"end"` (the last place, the default), `"start"`, `"left"`, `"right"`, `"center"`, `"edges"`, `"random"`, or a function that ranks the glyphs. See [Movement](#movement). |
+
+**Fast changes and slow devices**
+
+| Option | Default | |
+|---|---|---|
+| `rapid` | `true` | A place that changes again and again rolls shorter and only part of the way. `false` gives every change the whole roll. Or set it: `{ gap: 80, calmGap: 450, span: 4, duration: 220, leaveDuration: 110, amount: 0.5, maxLeaving: 2 }`. |
 | `hurry` | `3` | How much faster glyphs already leaving go once another follows them. |
 | `maxLeaving` | `4` | How many glyphs a place lets leave at once. |
 | `interval` | `10` | The least time in ms between two changes shown. |
+| `quality` | `"auto"` | How much of the roll is drawn: `"auto"`, `"high"`, `"medium"` or `"low"`. See [Slow devices](#slow-devices). |
 | `animateOffscreen` | `false` | Roll while out of sight too. By default a figure that cannot be seen swaps at once. |
+
+**People and events**
+
+| Option | Default | |
+|---|---|---|
 | `respectReducedMotion` | `true` | Swaps the text at once for people who prefer reduced motion. |
 | `reducedMotion` | | The effect those people get instead of a swap at once. `"fade"` is a plain crossfade: nothing travels. |
 | `onChange` | | Called when a change is shown, with `{ text, previous, value, direction, animated }`. |
@@ -75,13 +110,36 @@ It returns:
 
 `setNumericTextDefaults(options)` sets options for every figure on the page. A figure's own options come on top.
 
+## Rolling
+
+By default only a glyph whose character changed rolls: 2001 → 1000 rolls the 2 and the 1, and the zeros between hold still. `roll` says what rolls along:
+
+```js
+createNumericText(el, { roll: 'span' })   // 2001 → 1000: the zeros roll too; a number's other places hold still
+createNumericText(el, { roll: 'number' }) // a number in which anything changed rolls whole
+createNumericText(el, { roll: 'all' })    // every glyph, on every change
+createNumericText(el, {
+  // or glyph by glyph, for those that stayed: { key, kind, char, index, place, count, text, previous }
+  roll: glyph => glyph.kind === 'integer',
+})
+```
+
+`continuous` lets the digits count their way, like an odometer. 2 → 5 shows 3 and 4 on the way; a digit that rolls though it stays the same turns once round, so with `roll: 'span'` 2001 → 1000 runs the zeros through 9 to 1 and back to 0:
+
+```js
+createNumericText(el, { roll: 'span', continuous: true })
+createNumericText(el, { continuous: { passes: 4, each: 70 } }) // at most 4 digits on the way, 70 ms each
+```
+
+They count the way the value went. With an effect's `direction: 'digit'`, each digit goes the way its own digit went instead: in 2001 → 1090 the 0 that becomes 9 counts up through 1 to 8, though the value fell. Changes that come fast pass fewer digits, down to none, so a slider still keeps up.
+
 ## Movement
 
 A change does three things: glyphs that went leave, glyphs that came enter, and the ones that stayed may have to move sideways, because the text around them got wider or narrower. Every part of that can be set.
 
 **Which glyph becomes which.** `align` matches by place value (`"place"`, the default: ones stay ones), from the start, from the end, or by what the two texts share at their edges (`"edges"`, SwiftUI's way). `letters` says whether words morph or roll. Matched glyphs whose character is the same hold still; the others roll.
 
-**How a glyph changes.** The `effect` says how it rolls. `leaveInPlace` lets a leaving glyph stay where it stood instead of moving with its place, `interrupt` what happens when the next change catches a glyph still coming in, and `roll: 'all'` rolls every glyph on every change, changed or not.
+**How a glyph changes.** The `effect` says how it rolls. `leaveInPlace` lets a leaving glyph stay where it stood instead of moving with its place, `interrupt` what happens when the next change catches a glyph still coming in, and `roll` and `continuous` say which glyphs roll and whether digits count their way ([Rolling](#rolling)).
 
 **How a glyph moves sideways.** `shift` says what a glyph does when its place shifts:
 
@@ -122,6 +180,8 @@ Some combinations:
 
 | | |
 |---|---|
+| 2001 → 1000 with the zeros rolling too | `roll: 'span'` |
+| An odometer: digits count their way | `roll: 'span', continuous: true` |
 | 101 → 1 without the 1 travelling | `shift: 'replace'`, or a right-aligned figure |
 | Nothing glides sideways, not even the text beside it | `shift: 'jump', width: false` |
 | No glyph travels, up or sideways: they only fade | `effect: 'fade', shift: 'replace'` |
@@ -193,7 +253,7 @@ The rest of an effect:
 | `bounce` | The spring's overshoot, 0 to 0.9. |
 | `easing`, `leaveEasing` | Any CSS easing, instead of the spring. |
 | `delay` | A wait before the roll, in ms, on top of the stagger. |
-| `direction` | `"auto"` follows the value. `"up"` and `"down"` always roll one way, `"reverse"` rolls against the value. |
+| `direction` | `"auto"` follows the value. `"up"` and `"down"` always roll one way, `"reverse"` rolls against the value, `"digit"` rolls each digit the way its own digit went. |
 | `origin` | The `transform-origin` of the glyphs. |
 | `perspective` | How near the eye is for `rotateX` and `rotateY`, in em. 0 is flat. |
 | `tracks` | Parts of the roll with a time of their own: `move` (x and y), `scale`, `blur`, `opacity`, each `{ duration, easing, bounce }`. `enterTracks` and `leaveTracks` set them for coming and going apart. |

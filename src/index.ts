@@ -64,6 +64,8 @@ const INTERVAL = 10
 /** At the lightest weight: every other frame at 60 Hz, and a place this rapid swaps without rolling. */
 const LOW_INTERVAL = 30
 const QUICK_PACE = 0.5
+/** How much of the effect's distance, turn and blur a digit flicking by on its way keeps (`continuous`). */
+const PASS = 0.6
 /** With a `sequence`, the share of a part's time after which the next part starts. */
 const AFTER = 0.5
 /** With `interrupt: 'carry'`, a glyph counts as still coming in while it is fainter than this. */
@@ -199,8 +201,12 @@ export interface NumericTextEffectOptions extends NumericTextLook {
   origin?: string
   /** How near the eye is for `rotateX` and `rotateY`, in em; 0 is flat. */
   perspective?: number
-  /** Which way glyphs roll: by the value ("auto"), always the way of a rising or a falling one, or against it. */
-  direction?: 'auto' | 'up' | 'down' | 'reverse'
+  /**
+   * Which way glyphs roll: by the value ("auto"), always the way of a rising or a falling one,
+   * against it, or "digit": each digit the way its own digit went (2001 → 1090: the 0 that
+   * becomes 9 rolls up, though the value went down).
+   */
+  direction?: 'auto' | 'up' | 'down' | 'reverse' | 'digit'
   /** Parts of the roll with a time of their own, for coming and going alike. */
   tracks?: NumericTextTracks
   /** The same for the glyph that comes, and for the one that goes. */
@@ -228,7 +234,7 @@ export interface NumericTextResolvedEffect {
   delay: number
   origin: string
   perspective: number
-  direction: 'auto' | 'up' | 'down' | 'reverse'
+  direction: 'auto' | 'up' | 'down' | 'reverse' | 'digit'
   /** The parts with a time of their own, each with its duration and its easing as CSS. */
   enterTracks: Partial<Record<keyof NumericTextTracks, { duration: number, easing: string }>>
   leaveTracks: Partial<Record<keyof NumericTextTracks, { duration: number, easing: string }>>
@@ -257,6 +263,20 @@ export interface NumericTextShiftedGlyph {
   count: number
   /** How far it would travel, in px: negative to the left. */
   by: number
+  /** The text shown now and the one before. */
+  text: string
+  previous: string
+}
+
+/** A glyph whose character stayed the same, as a `roll` function sees it. */
+export interface NumericTextPlace {
+  key: string
+  kind: NumericTextGlyphKind
+  char: string
+  /** Where it is, counted from the left and from the right, and how many glyphs there are. */
+  index: number
+  place: number
+  count: number
   /** The text shown now and the one before. */
   text: string
   previous: string
@@ -330,8 +350,20 @@ export interface NumericTextOptions {
    * SwiftUI's do; when values come fast, the figure stays as present as SwiftUI's instead of fading.
    */
   interrupt?: 'leave' | 'carry'
-  /** "all" rolls every glyph on every change, not only the ones that changed. */
-  roll?: 'changed' | 'all'
+  /**
+   * Which glyphs roll. "changed" (the default): those whose character changed. "span": in each
+   * number, also every glyph between the first and the last that changed (2001 → 1000: the zeros
+   * roll too). "number": every glyph of a number in which anything changed. "all": every glyph,
+   * on every change. Or a function, asked for each glyph that stayed the same: true rolls it.
+   */
+  roll?: 'changed' | 'span' | 'number' | 'all' | ((glyph: NumericTextPlace) => boolean | undefined | void)
+  /**
+   * Digits count their way, like an odometer: 2 → 5 shows 3 and 4 on the way, and a digit that
+   * rolls though it stays the same turns once round. `true`, or `{ passes, each }`: how many digits
+   * a place shows on its way at most (9) and how long each is seen (55 ms). Changes that come
+   * fast pass fewer.
+   */
+  continuous?: boolean | { passes?: number, each?: number }
   /**
    * Which glyph of the new text takes the place of which of the old. "place" (the default) goes
    * by place value: ones stay ones. "start" counts from the first character, "end" from the last;
@@ -530,7 +562,7 @@ interface Effect {
   delay: number
   origin: string
   perspective: number
-  direction: 'auto' | 'up' | 'down' | 'reverse'
+  direction: 'auto' | 'up' | 'down' | 'reverse' | 'digit'
   each?: NumericTextEffectOptions['each']
   /** The parts with a time of their own, as given. */
   enterTracks: NumericTextTracks
@@ -782,7 +814,8 @@ interface Settings {
   shift: NumericTextShift | ((glyph: NumericTextShiftedGlyph) => NumericTextShift | undefined | void)
   anchor: NonNullable<NumericTextOptions['anchor']>
   sequence: NonNullable<NumericTextOptions['sequence']>
-  all: boolean
+  roll: NonNullable<NumericTextOptions['roll']>
+  continuous: { passes: number, each: number } | null
   carry: boolean
   fromStart: boolean
   inPlace: boolean
@@ -847,7 +880,8 @@ function resolve(o: NumericTextOptions, reduced: boolean): Settings {
     shift: o.shift ?? 'slide',
     anchor: o.anchor ?? 'auto',
     sequence: reduced ? 'together' : o.sequence ?? 'together',
-    all: o.roll === 'all',
+    roll: o.roll ?? 'changed',
+    continuous: reduced || !o.continuous ? null : { passes: 9, each: 55, ...(typeof o.continuous === 'object' ? withGiven({ passes: 9, each: 55 }, o.continuous) : {}) },
     carry: o.interrupt === 'carry',
     fromStart: o.align === 'start' || o.align === 'edges',
     inPlace: !!o.leaveInPlace,
@@ -1137,6 +1171,8 @@ interface Slot {
   rolling: Run[]
   from: Look
   leaving: Leaving[]
+  /** Digits it shows on its way to the new one (`continuous`), each flicking by. */
+  passing: Leaving[]
   /** The slides it is on, to its place of now, each with how far off it starts. */
   slides: Array<{ anim: Animation, by: number }>
   /** The kerning between its letter and the next, in em: given as its right margin. */
@@ -1175,7 +1211,7 @@ function slotOf(g: NumericTextGlyph): Slot {
   const glyph = glyphEl(g.char)
   el.append(glyph)
   return {
-    key: g.key, char: g.char, kind: g.kind, el, glyph, changed: -Infinity, rolling: [], from: REST, leaving: [], slides: [],
+    key: g.key, char: g.char, kind: g.kind, el, glyph, changed: -Infinity, rolling: [], from: REST, leaving: [], passing: [], slides: [],
     kern: 0, width: NaN, seen: 0, born: 0, measured: 0, left: 0, mid: 0, dx: 0, dmid: 0, grew: 0,
   }
 }
@@ -1712,7 +1748,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
     byKey.clear()
     const was = slots
     slots = []
-    for (const slot of was) for (const item of slot.leaving) item.el.remove()
+    for (const slot of was) for (const item of [...slot.leaving, ...slot.passing]) item.el.remove()
     settle(shown = read(shownText, shownDecimal))
   }
 
@@ -1721,6 +1757,46 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
    * every digit rolls in anew, and with rolling letters every letter too.
    */
   const regrouped = (from: ParsedNumericText, to: ParsedNumericText) => !config().align || config().align === 'place' ? from.numbers.length !== to.numbers.length : false
+
+  /**
+   * The glyphs that roll though they stayed the same (`roll`): none; in each number, those between
+   * the first and the last that changed, or all of it; every one; or those a function picks.
+   */
+  function alongside(glyphs: NumericTextGlyph[], found: Array<Slot | undefined>, differs: boolean[]): Set<number> {
+    const along = new Set<number>()
+    const how = st.roll
+    if (how === 'changed') return along
+    const kept = (i: number) => !!found[i] && !differs[i]
+    if (how === 'all' || typeof how === 'function') {
+      glyphs.forEach((g, i) => {
+        if (!kept(i)) return
+        if (how === 'all' || how({ key: g.key, kind: g.kind, char: g.char, index: i, place: glyphs.length - 1 - i, count: glyphs.length, text: shownText, previous: previousText })) along.add(i)
+      })
+      return along
+    }
+    // A number is a run of digits with their marks; the text between numbers is not part of one.
+    for (let i = 0; i < glyphs.length;) {
+      if (glyphs[i]!.kind === 'text') {
+        i++
+        continue
+      }
+      let end = i
+      while (end < glyphs.length && glyphs[end]!.kind !== 'text') end++
+      let first = -1
+      let last = -1
+      for (let k = i; k < end; k++) {
+        if (!differs[k]) continue
+        if (first < 0) first = k
+        last = k
+      }
+      if (first >= 0) {
+        const [a, b] = how === 'number' ? [i, end - 1] : [first, last]
+        for (let k = a; k <= b; k++) if (kept(k)) along.add(k)
+      }
+      i = end
+    }
+    return along
+  }
 
   /** Keeps an animation in the books until it is over; `then` runs if it ran to its end. */
   function track(anim: Animation, then?: () => void) {
@@ -1741,7 +1817,9 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
     live.clear()
     for (const slot of slots) {
       for (const item of slot.leaving) item.el.remove()
+      for (const item of slot.passing) item.el.remove()
       slot.leaving.length = 0
+      slot.passing.length = 0
       slot.rolling = []
       slot.slides.length = 0
     }
@@ -1892,13 +1970,19 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
     for (const run of slot.rolling) track(run.anim)
   }
 
-  /** Lets `el` leave from the look it has; when it is gone, `item` comes off its list and the page. */
-  function leave(item: Leaving, list: Leaving[], el: HTMLElement, from: Look, e: Effect, side: number, delay: number, p: Pace) {
+  /**
+   * Lets `el` leave from the look it has; when it is gone, `item` comes off its list and the page.
+   * `brisk` (ms): it is off in that time, evenly and part of the way, as a digit counting its way
+   * leaves for the next.
+   */
+  function leave(item: Leaving, list: Leaving[], el: HTMLElement, from: Look, e: Effect, side: number, delay: number, p: Pace, brisk = 0) {
     const r = st.rapid
-    const to = far(e.leave, side, r ? mix(r.amount, 1, p) : 1, level, true)
+    const to = far(e.leave, side, brisk ? PASS : r ? mix(r.amount, 1, p) : 1, level, true)
     if (e.inkOrigin) el.style.transformOrigin = e.inkOrigin
-    const speed = r && e.leaveDuration > 0 ? mix(Math.min(r.leaveDuration, e.leaveDuration), e.leaveDuration, p) / e.leaveDuration : 1
-    const runs = roll(el, from, to, e.perspective, e.going, { duration: e.leaveDuration, easing: e.leaveCurve }, speed, delay, 'both')
+    const speed = brisk || !r || e.leaveDuration <= 0 ? 1 : mix(Math.min(r.leaveDuration, e.leaveDuration), e.leaveDuration, p) / e.leaveDuration
+    const runs = brisk
+      ? roll(el, from, to, e.perspective, NO_TRACKS, { duration: brisk, easing: 'linear' }, 1, delay, 'both')
+      : roll(el, from, to, e.perspective, e.going, { duration: e.leaveDuration, easing: e.leaveCurve }, speed, delay, 'both')
     item.anims = runs.map(run => run.anim)
     item.from = from
     // It goes when the last of them is over.
@@ -1951,6 +2035,44 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
     }
   }
 
+  /**
+   * The digits a place shows on its way from `was` to `char` (`continuous`): those in between, the
+   * way it rolls, or all the others once round if it stays the same; at most `passes` of them (the
+   * last ones), and fewer as changes come faster.
+   */
+  function between(was: string, char: string, side: number, p: Pace): string[] {
+    const c = st.continuous
+    if (!c || !level || !isDigit(was) || !isDigit(char)) return []
+    const a = was.charCodeAt(0) - 48
+    const b = char.charCodeAt(0) - 48
+    const steps = (side > 0 ? b - a + 10 : a - b + 10) % 10 || 10
+    const way: string[] = []
+    for (let k = 1; k < steps; k++) way.push(String((a + side * k + 20) % 10))
+    const most = Math.round(Math.min(c.passes, way.length) * p)
+    return most > 0 ? way.slice(way.length - most) : []
+  }
+
+  /** One digit flicking by on a place's way to its new one: in and out again, evenly, each in `each` ms. */
+  function flick(slot: Slot, char: string, e: Effect, side: number, at: number, each: number) {
+    const el = glyphEl(char)
+    el.className = 'nt-glyph nt-passing'
+    el.style.cssText = LEAVING_STYLE
+    if (e.inkOrigin) el.style.transformOrigin = e.inkOrigin
+    slot.el.append(el)
+    const item: Leaving = { el, anims: [], shift: 0, against: [] }
+    slot.passing.push(item)
+    // Out of sight until its turn: it comes from all the way faded, part of the way off.
+    const coming = play(el, frames(far(e.enter, side, PASS, level, true), REST, e.perspective)!, { duration: each, delay: at, easing: 'linear', fill: 'backwards' })
+    const going = play(el, frames(REST, far(e.leave, side, PASS, level, true), e.perspective)!, { duration: each, delay: at + each, easing: 'linear', fill: 'forwards' })
+    item.anims = [going, coming]
+    track(coming)
+    track(going, () => {
+      const i = slot.passing.indexOf(item)
+      if (i >= 0) slot.passing.splice(i, 1)
+      el.remove()
+    })
+  }
+
   /** How far a place still has to glide in the slides it is on (worked out from their own clocks). */
   function remaining(slot: Slot) {
     let rest = 0
@@ -1983,6 +2105,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
    * anew where its place is now, as a glyph that changed would.
    */
   function replace(slot: Slot, e: Effect, side: number, leaveDelay: number, enterDelay: number, p: Pace) {
+    while (slot.passing.length) drop(slot.passing, slot.passing[0]!)
     const from = lookNow(slot)
     for (const run of slot.rolling) run.anim.cancel()
     slot.rolling = []
@@ -2063,17 +2186,21 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       // Places are counted from the right, where a number's ones are.
       const glyphs = parsed.glyphs
       const count = glyphs.length
+      // Which glyphs are new or changed, and which roll along with them though they stayed (`roll`).
+      const found = glyphs.map(g => byKey.get(g.key))
+      const differs = glyphs.map((g, i) => !found[i] || found[i]!.char !== g.char || !!anew?.has(g.key))
+      const along = alongside(glyphs, found, differs)
       for (let i = 0; i < count; i++) {
         const g = glyphs[i]!
         const place = count - 1 - i
-        let slot = byKey.get(g.key)
+        let slot = found[i]
         if (!slot) {
           byKey.set(g.key, slot = slotOf(g))
           slot.changed = now
           slot.born = stamp
           added.push({ slot, place, index: i })
         }
-        else if (slot.char !== g.char || st.all || anew?.has(g.key)) {
+        else if (differs[i] || along.has(i)) {
           const own = r ? Math.min(pace, paceOf(now - slot.changed, r)) : 1
           swaps.push({ slot, char: g.char, was: slot.char, kind: g.kind, from: REST, place, index: i, pace: own, quick: !level && own < QUICK_PACE, width: 0 })
           slot.changed = now
@@ -2143,7 +2270,9 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       phase = phasesOf(dir > 0 ? st.up : st.down)
       widthMoves = false
       if (reads && st.width && level > 0) edge = anchorOf()
-      if (st.quality === 'auto') touch(now + (dir > 0 ? st.up : st.down).duration + st.stagger.max + Math.max(phase.leave, phase.shift, phase.enter))
+      // A place counting its way takes longer: the frames are timed for that long too.
+      const passing = st.continuous ? st.continuous.passes * st.continuous.each : 0
+      if (st.quality === 'auto') touch(now + (dir > 0 ? st.up : st.down).duration + st.stagger.max + Math.max(phase.leave, phase.shift, phase.enter) + passing)
     },
     mutate() {
       if (!mode) return
@@ -2155,6 +2284,8 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       const r = st.rapid
       for (const s of swaps) {
         const slot = s.slot
+        // Digits still flicking by on the way to the last change go: the next one takes over.
+        while (slot.passing.length) drop(slot.passing, slot.passing[0]!)
         if (s.quick) {
           write(slot, s.char, s.kind)
           continue
@@ -2201,6 +2332,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       hurry(fading, st.hurry)
       for (const g of gone) {
         // It stays where it was seen, slides included, now placed by left/top.
+        while (g.slot.passing.length) drop(g.slot.passing, g.slot.passing[0]!)
         unslide(g.slot)
         for (const run of g.slot.rolling) run.anim.cancel()
         g.slot.rolling = []
@@ -2383,7 +2515,8 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
           continue
         }
         const delay = delayOf(s) + e.delay
-        const side = sideOf(e)
+        // A digit rolls the way the value went, or the way it went itself (`direction: 'digit'`).
+        const side = e.direction === 'digit' && isDigit(s.was) && isDigit(s.char) && s.was !== s.char ? (s.char > s.was ? 1 : -1) : sideOf(e)
         const how = swapShift.get(s) ?? 'slide'
         if (st.inPlace || how === 'replace') {
           // Its place jumps to where the new glyph will stand; what is leaving it is put back
@@ -2404,8 +2537,13 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
         else if (how === 'jump') {
           hold(slot, null)
         }
-        if (old && slot.leaving.includes(old)) leave(old, slot.leaving, old.el, s.from, e, side, delay + phase.leave, s.pace)
-        enter(slot, e, side, delay + phase.enter, s.pace, s.carry ? carried(s.from, e, side) : undefined)
+        // Counting its way, the old digit is off at once, the ones in between flick by, and the new
+        // one comes in last and settles.
+        const way = s.carry ? [] : between(s.was, s.char, side, s.pace)
+        const each = st.continuous?.each ?? 0
+        if (old && slot.leaving.includes(old)) leave(old, slot.leaving, old.el, s.from, e, side, delay + phase.leave, s.pace, way.length ? each : 0)
+        way.forEach((digit, k) => flick(slot, digit, e, side, delay + phase.enter + k * each, each))
+        enter(slot, e, side, delay + phase.enter + way.length * each, s.pace, s.carry ? carried(s.from, e, side) : undefined)
         // The place took the width of its new glyph, and what leaves it sits over the middle of
         // that: it glides there from the middle of the place as it was, along with the place.
         const off = slot.dmid - slot.dx

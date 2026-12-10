@@ -154,28 +154,34 @@ let changes = {}
 /** How the digits move sideways and in what order, and where the stagger starts: as picked, and as the engine has it. */
 const MOVES = { shift: 'slide', anchor: 'auto', sequence: 'together' }
 const moves = { ...MOVES }
+/** Which digits roll, whether they count their way, and which way they roll: as picked, and as the engine has it. */
+const ROLLS = { roll: 'changed', continuous: 'direct', direction: 'auto' }
+const rolls = { ...ROLLS }
 const FROM = 'end'
 let from = FROM
 
 const written = (dial, value) => `${value.toFixed(dial.digits)}${dial.unit}`
 
 /** What only SwiftUI's set of options and the movement set; any other choice takes it back. */
-const PLAIN = Object.fromEntries([...Object.keys(numericTextSwiftUI), ...Object.keys(MOVES)].map(key => [key, undefined]))
+const PLAIN = Object.fromEntries([...Object.keys(numericTextSwiftUI), ...Object.keys(MOVES), 'roll', 'continuous'].map(key => [key, undefined]))
 
 /** The options as they stand, and the same as code. */
 function recipe() {
   const keys = Object.keys(changes)
   const swiftui = preset === 'swiftui'
-  const effect = keys.length ? { ...(preset === 'default' ? {} : { preset }), ...changes } : preset
+  // The way it rolls belongs to the effect, beside what the dials changed.
+  const turned = rolls.direction !== ROLLS.direction
+  const effect = keys.length || turned ? { ...(preset === 'default' ? {} : { preset }), ...changes, ...(turned ? { direction: rolls.direction } : {}) } : preset
   // A stagger is more than a number once it starts elsewhere; SwiftUI's also caps how long it takes in all.
   const fromDefault = swiftui ? numericTextSwiftUI.stagger.from : FROM
   const staggered = swiftui ? { ...numericTextSwiftUI.stagger, each: stagger, from } : from === FROM ? stagger : { each: stagger, from }
   const lines = []
   if (swiftui) lines.push('  ...numericTextSwiftUI,')
-  if (keys.length) {
+  if (keys.length || turned) {
     lines.push('  effect: {')
     if (preset !== 'default') lines.push(`    preset: '${preset}',`)
     for (const key of keys) lines.push(`    ${key}: ${changes[key]},`)
+    if (turned) lines.push(`    direction: '${rolls.direction}',`)
     lines.push('  },')
   }
   else if (preset !== 'default' && !swiftui) {
@@ -184,6 +190,8 @@ function recipe() {
   if (swiftui && (stagger !== numericTextSwiftUI.stagger.each || from !== fromDefault)) lines.push(`  stagger: { each: ${stagger}, max: ${staggered.max}, from: '${from}' },`)
   if (!swiftui && from !== FROM) lines.push(`  stagger: { ${stagger === STAGGER ? '' : `each: ${stagger}, `}from: '${from}' },`)
   else if (!swiftui && stagger !== STAGGER) lines.push(`  stagger: ${stagger},`)
+  if (rolls.roll !== ROLLS.roll) lines.push(`  roll: '${rolls.roll}',`)
+  if (rolls.continuous !== ROLLS.continuous) lines.push('  continuous: true,')
   for (const key of Object.keys(MOVES)) if (moves[key] !== MOVES[key]) lines.push(`  ${key}: '${moves[key]}',`)
   const call = everywhere.checked ? 'setNumericTextDefaults(' : 'createNumericText(el'
   const whole = swiftui && lines.length === 1
@@ -192,20 +200,31 @@ function recipe() {
     : lines.length
       ? `${call}${everywhere.checked ? '' : ', '}{\n${lines.join('\n')}\n})`
       : everywhere.checked ? 'setNumericTextDefaults({})' : 'createNumericText(el)'
-  return { options: { ...PLAIN, ...(swiftui ? numericTextSwiftUI : {}), effect, stagger: staggered, ...moves }, code }
+  return { options: { ...PLAIN, ...(swiftui ? numericTextSwiftUI : {}), effect, stagger: staggered, ...moves, roll: rolls.roll, continuous: rolls.continuous === 'continuous' }, code }
 }
 
 let rolled = 0
 let rolling = 0
 /**
- * What the figure shows off: "roll", another number, so the whole roll shows; or "move", the
- * same number losing its first digits or gaining some, so the digits that stay have to move.
- * Each control shows what it sets.
+ * What the figure shows off: "roll", another number, so the whole roll shows; "move", the same
+ * number losing its first digits or gaining some, so the digits that stay have to move; or
+ * "count", a number whose first and last digits change while the zeros between stay (2,001 →
+ * 1,000). Each control shows what it sets.
  */
 let showing = 'roll'
 function roll() {
   rolled = performance.now()
   const now = Number(tuned.text.replace(/\D/g, ''))
+  if (showing === 'count') {
+    const first = Math.floor(now / 1000) % 10
+    const last = now % 10
+    let a = first
+    let b = last
+    while (a === first) a = 1 + Math.floor(Math.random() * 9)
+    while (b === last) b = Math.floor(Math.random() * 10)
+    tuned.show(a * 1000 + b)
+    return
+  }
   if (showing === 'move') {
     tuned.show(now >= 1000 ? now % 1000 : (10 + Math.floor(Math.random() * 990)) * 1000 + now)
     return
@@ -243,6 +262,9 @@ function choose(name) {
   stagger = name === 'swiftui' ? numericTextSwiftUI.stagger.each : STAGGER
   from = name === 'swiftui' ? numericTextSwiftUI.stagger.from : FROM
   press('from', from)
+  // The way it rolls is the effect's too: a preset brings its own.
+  rolls.direction = ROLLS.direction
+  press('direction', rolls.direction)
   for (const dial of DIALS) {
     const value = dial.key === 'stagger' ? stagger : dial.of(effect)
     dial.input.value = String(value)
@@ -284,18 +306,21 @@ for (const dial of DIALS) {
     tune()
   })
 }
-// How the digits move sideways and in what order: shown on a number that loses or gains digits.
-// Where the stagger starts: shown on a whole roll.
+// Which digits roll and how: shown on a number whose zeros between stay. How the digits move
+// sideways and in what order: on a number that loses or gains digits. Where the stagger starts:
+// on a whole roll.
 for (const group of document.querySelectorAll('.segments[data-option]')) {
   const option = group.dataset.option
   for (const button of group.querySelectorAll('button')) {
     button.addEventListener('click', () => {
-      press(option, button.dataset.value)
-      if (option === 'from') from = button.dataset.value
-      else moves[option] = button.dataset.value
+      const value = button.dataset.value
+      press(option, value)
+      if (option === 'from') from = value
+      else if (option in ROLLS) rolls[option] = value
+      else moves[option] = value
       // An edge holds still where the figure is set against it: the figure stands at that edge.
-      if (option === 'anchor') $('tune-fig').parentElement.dataset.align = button.dataset.value
-      tune(option === 'from' ? 'roll' : 'move')
+      if (option === 'anchor') $('tune-fig').parentElement.dataset.align = value
+      tune(option === 'from' ? 'roll' : option in ROLLS ? 'count' : 'move')
     })
   }
 }
