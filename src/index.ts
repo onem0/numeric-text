@@ -64,6 +64,8 @@ const INTERVAL = 10
 /** At the lightest weight: every other frame at 60 Hz, and a place this rapid swaps without rolling. */
 const LOW_INTERVAL = 30
 const QUICK_PACE = 0.5
+/** The share of a glyph's time coming in by which its blur has cleared, so it ends its roll without a filter. */
+const CLEAR = 0.7
 /** How much of the effect's distance, turn and blur a digit flicking by on its way keeps (`continuous`). */
 const PASS = 0.6
 /**
@@ -519,15 +521,18 @@ function frames(a: Look, b: Look, perspective: number, apart: Tracks = NO_TRACKS
 
 // --- Springs ---
 
-const curves = new Map<number, string>()
+const curves = new Map<string, string>()
 
 /**
  * A spring as a CSS `linear()` curve: without bounce it is SwiftUI's `.smooth`, with it the
  * figure overshoots and swings back. It is stiff enough to have come to rest when the time is up.
+ * `until` (0 to 1) takes only that first part of it, stretched to the whole: the same spring,
+ * done that much sooner.
  */
-function springCurve(bounce: number): string {
+function springCurve(bounce: number, until = 1): string {
   const b = Math.min(0.9, Math.max(0, bounce || 0))
-  let curve = curves.get(b)
+  const key = `${b} ${until}`
+  let curve = curves.get(key)
   if (curve) return curve
   if (typeof CSS === 'undefined' || !CSS.supports('transition-timing-function', 'linear(0, 1)')) {
     curve = b ? `cubic-bezier(.3,${round(1.2 + b)},.4,1)` : EASE_OUT
@@ -537,18 +542,16 @@ function springCurve(bounce: number): string {
     const k = 2 * Math.PI * Math.max(1.2, 1 / (1.185 * damping))
     const swing = k * Math.sqrt(1 - damping * damping)
     const steps = 30 + Math.ceil(b * 60)
+    const at = (t: number) => b
+      ? 1 - Math.exp(-damping * k * t) * (Math.cos(swing * t) + (damping * k / swing) * Math.sin(swing * t))
+      : 1 - (1 + k * t) * Math.exp(-k * t)
+    const end = at(until)
     const points: number[] = []
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps
-      const x = b
-        ? 1 - Math.exp(-damping * k * t) * (Math.cos(swing * t) + (damping * k / swing) * Math.sin(swing * t))
-        : 1 - (1 + k * t) * Math.exp(-k * t)
-      points.push(i === steps ? 1 : round(x))
-    }
+    for (let i = 0; i <= steps; i++) points.push(i === steps ? 1 : round(at(i / steps * until) / end))
     curve = `linear(${points.join(', ')})`
   }
   if (curves.size > 40) curves.clear()
-  curves.set(b, curve)
+  curves.set(key, curve)
   return curve
 }
 
@@ -577,6 +580,8 @@ interface Effect {
   going: Tracks
   /** `origin` as it is set on a glyph, whose box holds room around its ink. */
   inkOrigin: string
+  /** The tracks a glyph comes in on, with its blur on a track of its own that is over sooner (`CLEAR`). */
+  clearing: Tracks
 }
 
 /** A plain crossfade: what every preset starts from. */
@@ -597,6 +602,7 @@ const PLAIN: Effect = {
   coming: NO_TRACKS,
   going: NO_TRACKS,
   inkOrigin: '',
+  clearing: NO_TRACKS,
 }
 
 const presets: Record<string, NumericTextEffectOptions> = {
@@ -779,6 +785,13 @@ function finish(e: Effect): Effect {
   e.coming = tracksOf(e.enterTracks, e.duration, e.curve)
   e.going = tracksOf(e.leaveTracks, e.leaveDuration, e.leaveCurve)
   e.inkOrigin = e.origin ? inkOrigin(e.origin) : ''
+  // While a glyph has a filter, Chrome draws it on a surface that sits on whole pixels: a glyph
+  // settling slowly then moves a pixel at a time, and the last step falls on the end of its roll,
+  // a visible hop. So its blur clears on a track of its own, the same spring done sooner, and the
+  // rest of the way it glides without a filter.
+  e.clearing = e.enter.blur > 0 && !e.coming.blur && e.duration > 0
+    ? { ...e.coming, blur: { duration: e.duration * CLEAR, easing: e.easing ?? springCurve(0, CLEAR) } }
+    : e.coming
   return e
 }
 
@@ -1969,7 +1982,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
     // A place that keeps changing rolls shorter, every part of it alike.
     const speed = r && e.duration > 0 ? mix(Math.min(r.duration, e.duration), e.duration, p) / e.duration : 1
     slot.from = from
-    slot.rolling = roll(slot.glyph, from, REST, e.perspective, e.coming, { duration: e.duration, easing: e.curve }, speed, delay, 'backwards')
+    slot.rolling = roll(slot.glyph, from, REST, e.perspective, e.clearing, { duration: e.duration, easing: e.curve }, speed, delay, 'backwards')
     for (const run of slot.rolling) track(run.anim)
   }
 
