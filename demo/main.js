@@ -207,7 +207,7 @@ let rolled = 0
 let rolling = 0
 /**
  * What the figure shows off: "roll", another number, so the whole roll shows; "move", the same
- * number losing its first digits or gaining some, so the digits that stay have to move; or
+ * number losing its first digit or gaining one, so the digits that stay have to move; or
  * "count", a number whose first and last digits change while the zeros between stay (2,001 →
  * 1,000). Each control shows what it sets.
  */
@@ -226,7 +226,15 @@ function roll() {
     return
   }
   if (showing === 'move') {
-    tuned.show(now >= 1000 ? now % 1000 : (10 + Math.floor(Math.random() * 990)) * 1000 + now)
+    // One digit comes in at the front or goes, and the digits that stay have to move: 8,205 <-> 58,205.
+    // A number whose second digit is 0 would lose more than one: it gets a new start instead.
+    const digits = String(now).length
+    const rest = now % 10 ** (digits - 1)
+    if (digits >= 5 && String(rest).length === digits - 1) tuned.show(rest)
+    else {
+      const base = digits === 4 ? now : 1000 + Math.floor(Math.random() * 9000)
+      tuned.show((1 + Math.floor(Math.random() * 9)) * 10 ** String(base).length + base)
+    }
     return
   }
   let to = tuned.text
@@ -318,8 +326,16 @@ for (const group of document.querySelectorAll('.segments[data-option]')) {
       if (option === 'from') from = value
       else if (option in ROLLS) rolls[option] = value
       else moves[option] = value
-      // An edge holds still where the figure is set against it: the figure stands at that edge.
-      if (option === 'anchor') $('tune-fig').parentElement.dataset.align = value
+      // An edge holds still where the figure is set against it: the figure glides to that edge.
+      if (option === 'anchor') {
+        const figure = $('tune-fig')
+        const before = figure.getBoundingClientRect().left
+        figure.parentElement.dataset.align = value
+        const by = before - figure.getBoundingClientRect().left
+        if (Math.abs(by) > 0.5 && !reduced.matches) {
+          figure.animate([{ transform: `translateX(${by}px)` }, { transform: 'none' }], { duration: 560, easing: 'cubic-bezier(.2,.7,.2,1)' })
+        }
+      }
       tune(option === 'from' ? 'roll' : option in ROLLS ? 'count' : 'move')
     })
   }

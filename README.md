@@ -4,7 +4,7 @@ SwiftUI's `numericText` content transition, for the web. When a number changes, 
 
 **Demo:** https://counter-demo.onemo.dev
 
-- No dependencies, no stylesheet, about 10 kB minified and gzipped
+- No dependencies, no stylesheet, about 14 kB minified and gzipped
 - Works on any element; a Vue 3 / Nuxt component is included
 - Made for sliders and live counters: changes land at most once a frame, and a digit that keeps changing rolls shorter and softer instead of piling up
 - Made for slow devices too: it times its own frames and drops the blur, then more, when a device falls behind ([Slow devices](#slow-devices))
@@ -166,7 +166,7 @@ createNumericText(el, { sequence: 'shift-first' }) // the glyphs shift, then the
 createNumericText(el, { sequence: { leave: 0, shift: 150, enter: 300 } }) // when each starts, in ms
 ```
 
-A part that follows another starts once that one is nearly over, so the figure is never empty in between. Within each part, `stagger` orders the glyphs: from the last place (`"end"`, the default), the first, the left, the right, the middle out, the edges in, at random, or by a function that ranks them (lower goes first, equal ranks start together):
+A part that follows another starts once that one is well on its way, so it reads as first and the figure is never empty in between. Within each part, `stagger` orders the glyphs: from the last place (`"end"`, the default), the first, the left, the right, the middle out, the edges in, at random, or by a function that ranks them (lower goes first, equal ranks start together):
 
 ```js
 createNumericText(el, {

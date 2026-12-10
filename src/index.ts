@@ -66,8 +66,11 @@ const LOW_INTERVAL = 30
 const QUICK_PACE = 0.5
 /** How much of the effect's distance, turn and blur a digit flicking by on its way keeps (`continuous`). */
 const PASS = 0.6
-/** With a `sequence`, the share of a part's time after which the next part starts. */
-const AFTER = 0.5
+/**
+ * With a `sequence`, the share of a part's time after which the next part starts: its spring is
+ * three quarters of the way there, so the one reads as first and the figure is never empty.
+ */
+const AFTER = 0.35
 /** With `interrupt: 'carry'`, a glyph counts as still coming in while it is fainter than this. */
 const CARRY_BELOW = 0.9
 /** The curve where CSS `linear()` is missing. */
@@ -404,9 +407,9 @@ export interface NumericTextOptions {
   /**
    * The order of the parts of a change. "together" (the default): the old glyphs go, the others
    * shift and the new ones come all at once. "leave-first": the old glyphs go first, and the rest
-   * shifts and the new ones come once they have nearly gone. "shift-first": the glyphs shift first,
-   * and the old ones go and the new ones come once they have nearly arrived. Or when each part
-   * starts, in ms after the change. Changes that come fast close the gaps.
+   * shifts and the new ones come once they are well on their way. "shift-first": the glyphs shift
+   * first, and the old ones go and the new ones come once they are well on their way. Or when each
+   * part starts, in ms after the change. Changes that come fast close the gaps.
    */
   sequence?: 'together' | 'leave-first' | 'shift-first' | NumericTextSequence
   /** How much faster glyphs already leaving go once another follows them. Default 3. */
@@ -1670,8 +1673,8 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
 
   /**
    * When the old glyphs go, the others shift and the new ones come, by `sequence`. A part that
-   * comes after another starts once that one is nearly over (half its time: its spring is nine
-   * tenths of the way there), so the figure is never empty in between.
+   * comes after another starts once that one is well under way (`AFTER`), so the figure is never
+   * empty in between.
    */
   function phasesOf(e: Effect) {
     const q = st.sequence
@@ -2537,13 +2540,16 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
         else if (how === 'jump') {
           hold(slot, null)
         }
-        // Counting its way, the old digit is off at once, the ones in between flick by, and the new
-        // one comes in last and settles.
+        // Counting its way, the old digit is off at once, the ones in between flick by right behind
+        // it, and the new one comes in last and settles: one run with no gap, which starts when the
+        // old glyphs go and ends no sooner than the new ones come.
         const way = s.carry ? [] : between(s.was, s.char, side, s.pace)
         const each = st.continuous?.each ?? 0
-        if (old && slot.leaving.includes(old)) leave(old, slot.leaving, old.el, s.from, e, side, delay + phase.leave, s.pace, way.length ? each : 0)
-        way.forEach((digit, k) => flick(slot, digit, e, side, delay + phase.enter + k * each, each))
-        enter(slot, e, side, delay + phase.enter + way.length * each, s.pace, s.carry ? carried(s.from, e, side) : undefined)
+        const going = delay + phase.leave
+        if (old && slot.leaving.includes(old)) leave(old, slot.leaving, old.el, s.from, e, side, going, s.pace, way.length ? each : 0)
+        way.forEach((digit, k) => flick(slot, digit, e, side, going + k * each, each))
+        const coming = way.length ? Math.max(going + way.length * each, delay + phase.enter) : delay + phase.enter
+        enter(slot, e, side, coming, s.pace, s.carry ? carried(s.from, e, side) : undefined)
         // The place took the width of its new glyph, and what leaves it sits over the middle of
         // that: it glides there from the middle of the place as it was, along with the place.
         const off = slot.dmid - slot.dx
