@@ -477,6 +477,10 @@ const isDigit = (char: string) => char >= '0' && char <= '9'
 // that rolls stands on whole pixels (`fit`): Chrome moves a box that shrinks or turns to whole
 // pixels for as long as it does, and lets go of it at the end.
 
+/** The room before a glyph's ink, left and top, once `fit` has moved it. */
+const ROOM_X = '--nt-room-x'
+const ROOM_Y = '--nt-room-y'
+
 let snaps: boolean | undefined
 /** One pixel of the screen in CSS px; 0 where CSS cannot round to it. */
 function pixel(): number {
@@ -492,10 +496,13 @@ function em(n: number): string {
   return step ? `round(${round(n)}em, ${step}px)` : `${round(n)}em`
 }
 
-/** A distance in px, on whole pixels of the screen. */
+/** A distance in em as CSS, as it is. */
+const length = (n: number) => n ? `${round(n)}em` : '0px'
+
+/** A distance in px, on whole pixels of the screen; as it is where CSS cannot round to them. */
 function whole(px: number): number {
-  const ratio = typeof devicePixelRatio === 'number' ? devicePixelRatio : 0
-  return ratio > 0 ? Math.round(px * ratio) / ratio : px
+  const step = pixel()
+  return step ? Math.round(px / step) * step : px
 }
 
 /**
@@ -515,6 +522,9 @@ function fit(el: HTMLElement, left: number, top: number) {
   const b = `(${2 * INK_Y}em - ${t})`
   el.style.padding = `calc(${t}) calc(${r}) calc(${b}) calc(${l})`
   el.style.margin = `calc(-1 * ${t}) calc(-1 * ${r}) calc(-1 * ${b}) calc(-1 * ${l})`
+  // A `transform-origin` counts from the room before the ink as it is now (`inkOrigin`).
+  el.style.setProperty(ROOM_X, `calc(${l})`)
+  el.style.setProperty(ROOM_Y, `calc(${t})`)
 }
 
 /**
@@ -545,9 +555,11 @@ const NO_TRACKS: Tracks = {}
 /**
  * Two looks as keyframes. Both name the same transforms in the same order, so the browser moves
  * each on its own, and a look that has neither blur nor turn asks for no filter and no depth.
- * What runs on a track of its own (`apart`) is left out; null when nothing is left.
+ * What runs on a track of its own (`apart`) is left out; null when nothing is left. The way is on
+ * whole pixels, or as it is (`exact`).
  */
-function frames(a: Look, b: Look, perspective: number, apart: Tracks = NO_TRACKS): Keyframe[] | null {
+function frames(a: Look, b: Look, perspective: number, apart: Tracks = NO_TRACKS, exact = false): Keyframe[] | null {
+  const way = exact ? length : em
   const move = !apart.move && (a.x || a.y || b.x || b.y)
   const turnX = a.rotateX || b.rotateX
   const turnY = a.rotateY || b.rotateY
@@ -557,7 +569,7 @@ function frames(a: Look, b: Look, perspective: number, apart: Tracks = NO_TRACKS
   if (apart.opacity && !move && !turnX && !turnY && !turn && !size && !soft && !a.css && !b.css) return null
   const shot = (look: Look): Keyframe => {
     let transform = perspective && (turnX || turnY) ? `perspective(${round(perspective)}em) ` : ''
-    if (move) transform += `translate(${em(look.x)},${em(look.y)}) `
+    if (move) transform += `translate(${way(look.x)},${way(look.y)}) `
     if (turnX) transform += `rotateX(${round(look.rotateX)}deg) `
     if (turnY) transform += `rotateY(${round(look.rotateY)}deg) `
     if (turn) transform += `rotate(${round(look.rotate)}deg) `
@@ -634,6 +646,8 @@ interface Effect {
   inkOrigin: string
   /** The tracks a glyph comes in on, with its blur on a track of its own that is over sooner (`CLEAR`). */
   clearing: Tracks
+  /** Those, with its size there sooner too: for a glyph that comes in larger and does nothing else (`settling`). */
+  shrinking: Tracks
 }
 
 /** A plain crossfade: what every preset starts from. */
@@ -655,6 +669,7 @@ const PLAIN: Effect = {
   going: NO_TRACKS,
   inkOrigin: '',
   clearing: NO_TRACKS,
+  shrinking: NO_TRACKS,
 }
 
 const presets: Record<string, NumericTextEffectOptions> = {
@@ -820,15 +835,16 @@ function inkOrigin(origin: string): string {
   const yFirst = (a in ORIGIN_Y && a !== 'center') || (b !== undefined && b in ORIGIN_X && b !== 'center')
   const x = yFirst ? b ?? 'center' : a
   const y = yFirst ? a : b ?? 'center'
-  const at = (v: string, keys: Record<string, number>, room: number) => {
+  const at = (v: string, keys: Record<string, number>, room: number, fitted: string) => {
     const share = keys[v]
     // A bare 0 is a number inside calc(), not a length.
     const given = share !== undefined ? `${share}%` : /^[-+]?\d*\.?\d+$/.test(v) ? `${v}px` : v
     // A percentage counts on the box with the room on both sides: so much less of that.
     const shares = given.replace(/(-?\d*\.?\d+)%/g, (_, p: string) => `(${p}% - ${round(2 * room * Number(p) / 100)}em)`)
-    return `calc(${shares} + ${room}em)`
+    // The room before the ink is the one `fit` left there, where it has put the box on whole pixels.
+    return `calc(${shares} + var(${fitted}, ${room}em))`
   }
-  return `${at(x, ORIGIN_X, INK_X)} ${at(y, ORIGIN_Y, INK_Y)}${z ? ` ${z}` : ''}`
+  return `${at(x, ORIGIN_X, INK_X, ROOM_X)} ${at(y, ORIGIN_Y, INK_Y, ROOM_Y)}${z ? ` ${z}` : ''}`
 }
 
 function finish(e: Effect): Effect {
@@ -841,15 +857,28 @@ function finish(e: Effect): Effect {
   // settling slowly then moves a pixel at a time, and the last step falls on the end of its roll,
   // a visible hop. So its blur clears on a track of its own, the same spring done sooner, and the
   // rest of the way it glides without a filter.
+  const sooner = (): Timing => ({ duration: e.duration * CLEAR, easing: e.easing ?? springCurve(0, CLEAR) })
+  e.clearing = e.enter.blur > 0 && !e.coming.blur && e.duration > 0
+    ? { ...e.coming, blur: sooner() }
+    : e.coming
   // A glyph that comes in from larger than it is is drawn that large and shown smaller, a fraction
   // of a pixel off where its text will stand: its size, too, is there sooner, while it still clears.
-  const sooner = (): Timing => ({ duration: e.duration * CLEAR, easing: e.easing ?? springCurve(0, CLEAR) })
-  const clears = e.enter.blur > 0 && !e.coming.blur
-  const shrinks = e.enter.scale > 1 && !e.coming.scale
-  e.clearing = e.duration > 0 && (clears || shrinks)
-    ? { ...e.coming, ...(clears ? { blur: sooner() } : null), ...(shrinks ? { scale: sooner() } : null) }
-    : e.coming
+  e.shrinking = e.enter.scale > 1 && !e.coming.scale && e.duration > 0
+    ? { ...e.clearing, scale: sooner() }
+    : e.clearing
   return e
+}
+
+/**
+ * The tracks a glyph comes in on from `from`. Its size is on a track of its own, there sooner,
+ * only where that changes nothing else: on its own it is the `scale` of CSS, which is applied
+ * outside of `transform` and would scale a way or a turn written there along with the glyph.
+ */
+function settling(e: Effect, from: Look): Tracks {
+  if (e.shrinking === e.clearing || from.scale <= 1) return e.clearing
+  if (from.rotate || from.rotateX || from.rotateY) return e.clearing
+  if ((from.x || from.y) && !e.clearing.move) return e.clearing
+  return e.shrinking
 }
 
 /**
@@ -1367,8 +1396,11 @@ function play(el: Element, keyframes: Keyframe[], timing: KeyframeAnimationOptio
  * Plays a glyph from one look to another. The parts that keep a time of their own (the way, the
  * size, the blur, the fade) run as animations of their own, on the properties CSS has for each;
  * everything else runs together. `speed` shortens them all alike. The longest comes first.
+ * The way is on whole pixels, so the glyph ends where the browser drew it; a glyph that is gone at
+ * its end needs none of that and goes on from exactly where it was (`exact`).
  */
-function roll(el: Element, a: Look, b: Look, perspective: number, tracks: Tracks, main: Timing, speed: number, delay: number, fill: FillMode): Run[] {
+function roll(el: Element, a: Look, b: Look, perspective: number, tracks: Tracks, main: Timing, speed: number, delay: number, fill: FillMode, exact = false): Run[] {
+  const way = exact ? length : em
   const runs: Run[] = []
   let longest = -1
   const add = (keyframes: Keyframe[], timing: Timing, part: Part | '') => {
@@ -1382,11 +1414,11 @@ function roll(el: Element, a: Look, b: Look, perspective: number, tracks: Tracks
       runs.push(run)
     }
   }
-  const rest = frames(a, b, perspective, tracks)
+  const rest = frames(a, b, perspective, tracks, exact)
   if (rest) add(rest, main, '')
   if (tracks === NO_TRACKS) return runs
   if (tracks.move && (a.x || a.y || b.x || b.y)) {
-    add([{ translate: `${em(a.x)} ${em(a.y)}` }, { translate: `${em(b.x)} ${em(b.y)}` }], tracks.move, 'move')
+    add([{ translate: `${way(a.x)} ${way(a.y)}` }, { translate: `${way(b.x)} ${way(b.y)}` }], tracks.move, 'move')
   }
   if (tracks.scale && (a.scale !== 1 || b.scale !== 1)) add([{ scale: String(round(a.scale)) }, { scale: String(round(b.scale)) }], tracks.scale, 'scale')
   if (tracks.blur && (a.blur > 0 || b.blur > 0)) {
@@ -1743,8 +1775,8 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
   let leaves = false
   let edge: 'left' | 'right' | 'center' = 'left'
   let widthMoves = false
-  /** How far the margin this change's width eases on has moved the line, for as long as it lasts. */
-  let nudge = 0
+  /** Where the line stood before this change's width began to ease (CSS px). */
+  let leftAfter = 0
 
   /**
    * When the old glyphs go, the others shift and the new ones come, by `sequence`. A part that
@@ -2045,7 +2077,7 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
     const speed = r && e.duration > 0 ? mix(Math.min(r.duration, e.duration), e.duration, p) / e.duration : 1
     slot.from = from
     if (level > 0) fit(slot.glyph, slot.x, slot.y)
-    slot.rolling = roll(slot.glyph, from, REST, e.perspective, e.clearing, { duration: e.duration, easing: e.curve }, speed, delay, 'backwards')
+    slot.rolling = roll(slot.glyph, from, REST, e.perspective, settling(e, from), { duration: e.duration, easing: e.curve }, speed, delay, 'backwards')
     for (const run of slot.rolling) track(run.anim)
   }
 
@@ -2060,8 +2092,8 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
     if (e.inkOrigin) el.style.transformOrigin = e.inkOrigin
     const speed = brisk || !r || e.leaveDuration <= 0 ? 1 : mix(Math.min(r.leaveDuration, e.leaveDuration), e.leaveDuration, p) / e.leaveDuration
     const runs = brisk
-      ? roll(el, from, to, e.perspective, NO_TRACKS, { duration: brisk, easing: 'linear' }, 1, delay, 'both')
-      : roll(el, from, to, e.perspective, e.going, { duration: e.leaveDuration, easing: e.leaveCurve }, speed, delay, 'both')
+      ? roll(el, from, to, e.perspective, NO_TRACKS, { duration: brisk, easing: 'linear' }, 1, delay, 'both', true)
+      : roll(el, from, to, e.perspective, e.going, { duration: e.leaveDuration, easing: e.leaveCurve }, speed, delay, 'both', true)
     item.anims = runs.map(run => run.anim)
     item.from = from
     // It goes when the last of them is over.
@@ -2366,7 +2398,6 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
       leaves = gone.length > 0 || swaps.some(s => !s.quick)
       phase = phasesOf(dir > 0 ? st.up : st.down)
       widthMoves = false
-      nudge = 0
       if (reads && st.width && level > 0) edge = anchorOf()
       // A place counting its way takes longer: the frames are timed for that long too.
       const passing = st.continuous ? st.continuous.passes * st.continuous.each : 0
@@ -2453,7 +2484,9 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
     },
     size() {
       if (mode === PLACES) {
-        widthAfter = line.getBoundingClientRect().width
+        const rect = line.getBoundingClientRect()
+        widthAfter = rect.width
+        leftAfter = rect.left
       }
       else if (mode === SWAPS && reads) {
         // What each place grew by moves everything after it.
@@ -2502,13 +2535,15 @@ export function createNumericText(root: HTMLElement, options: NumericTextOptions
         const at = (px: number): Keyframe => Object.fromEntries(sides.map(side => [side, `${px}px`]))
         track(play(root, [at(by), at(0)], { duration: st.width.duration, easing: st.width.easing, delay: phase.shift, fill: 'backwards', composite: 'add' }))
         widthMoves = true
-        // A margin on the left moves the line by as much for as long as it eases away.
-        nudge = edge === 'left' ? 0 : by
       }
     },
     place() {
       if (mode !== PLACES) return
-      if (gone.length) lineAfter = line.getBoundingClientRect()
+      const lineNow = gone.length || widthMoves ? line.getBoundingClientRect() : undefined
+      if (gone.length) lineAfter = lineNow
+      // The margin the width eases on moves the line for as long as it lasts, or does not: that
+      // is up to how the line the figure stands in is aligned, so it is measured.
+      const nudge = widthMoves ? lineNow!.left - leftAfter : 0
       for (const slot of slots) {
         const rect = slot.el.getBoundingClientRect()
         slot.width = rect.width
